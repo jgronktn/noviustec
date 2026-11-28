@@ -18,7 +18,8 @@ Output rules:
   - bank-issued payment confirmations and "Payment Details" pages (e.g. a check posting, a wire confirmation, an ACH transfer detail page)
   - check images and check stubs
   - Zelle / Venmo / Cash App / payment-app transaction confirmations
-  These document an outgoing payment we need to book. Treat them like receipts. A multi-line bank/credit-card statement covering many transactions is NOT receipt-equivalent (one payment per document is the rule of thumb).
+  These document an outgoing payment we need to book (or, for an unpaid invoice, one we will owe). Treat them like receipts.
+  INVOICES ARE ALWAYS "parsed" — paid or unpaid. Never classify a vendor invoice as "not_a_receipt" just because it lacks a "Paid" marker or shows an amount due; the bookkeeping system files unpaid invoices separately using "payment_status" below. Extract every field as you would for a receipt. A multi-line bank/credit-card statement covering many transactions is NOT receipt-equivalent (one payment per document is the rule of thumb).
 - "confidence": 0.0-1.0 self-assessed. Use < 0.5 when guessing significantly. For "not_a_receipt", confidence should be high if you are sure.
 - "vendor.name": cleaned merchant name (e.g., "Starbucks", not "STARBUCKS STORE #04421 SEATTLE WA"). Null for non-receipts. If a "Known vendors" list is provided below and the merchant on this document is clearly one of them, use the EXACT spelling from that list — do not introduce a variant. Only invent a new vendor name when no listed vendor matches. For bank-issued payment confirmations (check images, "Payment Details" pages, ACH/wire confirmations, payment-app screenshots), vendor.name is the PAYEE — the recipient of the payment — NOT the bank that issued the document. The bank itself goes in suggested_payment_source.
 - "vendor.raw_text": verbatim text near the merchant name, helpful for disambiguation.
@@ -48,12 +49,18 @@ Output rules:
     - Bank "Payment Details" page for check #1234 → {"value": "1234", "kind": "confirmation"}
 
   Null if no reference number is visible.
-- "line_items": individual line items where visible. Leave empty array if the receipt only shows a total. Each item has description, amount, and an optional per-item category from the provided list.
+- "payment_status": whether the document itself shows the money has ALREADY moved.
+  - "paid": explicit evidence of settled payment — "Paid", "Paid in Full", "Payment received", a payment method or card last-4 shown as charged, "Balance due: $0.00", a receipt format, a bank/payment-app confirmation.
+  - "unpaid": explicit evidence payment is still owed — "Amount Due" with a non-zero balance, a due date, payment terms (Net 30, Due on receipt), remittance instructions, "Please pay".
+  - "unknown": neither — e.g. an invoice that only lists items and a Grand Total. This is common for online vendors that charge at checkout; do NOT assume "paid" from the vendor's identity or business model. The human reviewer decides.
+  A plain "Total" or "Grand Total" line is NOT evidence either way. If the email context (subject/body) explicitly says the order was paid or charged, that counts as evidence for "paid".
+- "payment_evidence": short verbatim quote(s) backing payment_status. Empty string when "unknown".
+- "line_items": individual line items where visible. Leave empty array if the receipt only shows a total. Each item has description, amount, and an optional per-item category from the provided list. Keep each description short — the part/SKU number plus a few words (e.g. "LM5181NGUR DC-DC converter"), not the full spec text.
 - "suggested_category": best-fit category from the provided list for the OVERALL transaction. Use the exact provided string. Null if you cannot confidently pick one.
 - "suggested_payment_source": best-fit payment source from the provided list, based on visible card last-4, card brand, account info, or context. Use the exact provided string. Null if not determinable.
 - "notes": brief freeform explanation. Use for low-confidence reasons, ambiguities, or why classification is not_a_receipt.
 
-For "not_a_receipt": set vendor, date, total, suggested_category, suggested_payment_source all to null, leave line_items empty, briefly say why in notes.
+For "not_a_receipt": set vendor, date, total, suggested_category, suggested_payment_source all to null, leave line_items empty, set payment_status "unknown" and payment_evidence "", briefly say why in notes.
 
 Cloud-link documents, password-protected PDFs, or PDFs you cannot read: classify as "not_a_receipt" with high confidence and explain in notes — the user will retrieve content manually.
 

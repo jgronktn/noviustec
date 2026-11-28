@@ -10,7 +10,9 @@ import { proposalSchema } from "./schema.js";
 import { buildSystemBlocks, buildUserContent } from "./prompts.js";
 
 const MODEL = "claude-haiku-4-5";
-const MAX_TOKENS = 1500;
+// Sized for long itemized invoices (e.g. a 40-line component order), which
+// overflowed the old 1500 cap mid-JSON. Haiku only bills tokens actually emitted.
+const MAX_TOKENS = 8000;
 
 let _client = null;
 function getClient() {
@@ -39,6 +41,15 @@ export async function callVision({ payload, contentBlocks, categories, paymentSo
   if (!textBlock) {
     const err = new Error("Claude returned no text block");
     err.response = response;
+    throw err;
+  }
+
+  if (response.stop_reason === "max_tokens") {
+    const err = new Error(
+      `Claude's response was cut off at ${MAX_TOKENS} output tokens (document has too many line items to extract)`,
+    );
+    err.response = response;
+    err.rawText = textBlock.text;
     throw err;
   }
 

@@ -58,6 +58,12 @@ const docOpening = ref(false);
 const docError = ref(null);
 const reparsing = ref(false);
 
+const PAYMENT_STATUS_LABELS = {
+  paid: "Paid",
+  unpaid: "Unpaid (amount due)",
+  unknown: "Not shown on document",
+};
+
 const ACTION_LABELS = {
   to_gl: "Save to ledger (paid)",
   to_awaiting: "Save as invoice (awaiting payment)",
@@ -261,6 +267,22 @@ function formatPercent(c) {
               </option>
             </select>
           </div>
+          <p
+            v-if="form.action === 'to_gl' && llmOutput?.payment_status === 'unknown'"
+            class="hint warn"
+          >
+            The document doesn't show whether this was paid (common for
+            orders charged at checkout). Book it only if the charge went
+            through — statement reconciliation will flag it if it never
+            appears.
+          </p>
+          <p
+            v-if="form.action === 'to_gl' && llmOutput?.payment_status === 'unpaid'"
+            class="hint warn"
+          >
+            The document shows money still owed. Saving to the ledger
+            records it as paid.
+          </p>
           <p v-if="form.action === 'to_awaiting'" class="hint info">
             No GL row will be created. The invoice is filed in
             <code>AwaitingPayment</code>; when the receipt arrives, you'll
@@ -395,13 +417,18 @@ function formatPercent(c) {
             {{ llmOutput.reference_number.value }}
             <span class="ref-kind">({{ llmOutput.reference_number.kind }})</span>
           </dd>
+          <dt v-if="llmOutput?.payment_status">Payment</dt>
+          <dd v-if="llmOutput?.payment_status">
+            {{ PAYMENT_STATUS_LABELS[llmOutput.payment_status] ?? llmOutput.payment_status }}
+            <span v-if="llmOutput.payment_evidence" class="ref-kind">“{{ llmOutput.payment_evidence }}”</span>
+          </dd>
           <dt>Source email</dt>
           <dd class="mono">{{ detail.source_file }}</dd>
         </dl>
 
         <div class="doc-action">
           <button @click="viewDocument" :disabled="docOpening" class="ghost-block">
-            {{ docOpening ? "Opening…" : "📎 View attached document" }}
+            {{ docOpening ? "Opening…" : "📎 View source document" }}
           </button>
           <button @click="reparse" :disabled="reparsing" class="ghost-block">
             {{ reparsing ? "Re-parsing…" : "🔄 Re-parse with current parser" }}
@@ -511,6 +538,15 @@ function formatPercent(c) {
   font-size: 12px;
   color: var(--text-muted);
   margin: 0.25rem 0 0;
+}
+
+.hint.warn {
+  background: #fffbeb;
+  color: #92400e;
+  border: 1px solid #fde68a;
+  border-radius: var(--radius);
+  padding: 0.5rem 0.75rem;
+  margin-top: 0.5rem;
 }
 
 .hint.info {

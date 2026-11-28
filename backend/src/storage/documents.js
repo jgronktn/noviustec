@@ -13,6 +13,7 @@ import { promises as fs } from "node:fs";
 import * as path from "node:path";
 
 import { isInlineAttachment } from "../parser/attachments.js";
+import { renderEmailDocument } from "./email-document.js";
 
 // Companies root resolution mirrors ledger/workbook.js: env var if set,
 // otherwise relative to the backend directory. Production keeps the env
@@ -149,10 +150,38 @@ export async function archiveAttachments({
   }
 
   const supported = collectArchivableAttachments(payload?.Attachments, payload?.HtmlBody ?? "");
-  if (supported.length === 0) return [];
-
   const vendorSlug = slugify(vendor) || "unknown-vendor";
   const vendorDir = path.join(COMPANIES_DIR, companyId, "documents", vendorSlug);
+
+  // No PDF/image attached: the receipt lives in the email body (Amazon,
+  // Stripe, many SaaS vendors). Archive a sanitized HTML copy of the email
+  // so the transaction still has its source document.
+  if (supported.length === 0) {
+    const html = renderEmailDocument(payload);
+    if (!html) return [];
+    await fs.mkdir(vendorDir, { recursive: true });
+    const filename = buildFilename({
+      date,
+      reference: reference?.value && reference?.kind ? reference : null,
+      vendorSlug,
+      pendingId,
+      idx: 0,
+      ext: "html",
+    });
+    const absolutePath = path.join(vendorDir, filename);
+    await fs.writeFile(absolutePath, html, "utf-8");
+    return [
+      {
+        document_path: path.posix.join("documents", vendorSlug, filename),
+        absolute_path: absolutePath,
+        filename,
+        original_filename: payload?.Subject ? `${payload.Subject} (email)` : "email",
+        reference_kind: reference?.kind ?? null,
+        reference_number: reference?.value ?? null,
+      },
+    ];
+  }
+
   await fs.mkdir(vendorDir, { recursive: true });
 
   // Sort: largest first → the parser-matched primary tends to fall to index 0.

@@ -14,6 +14,8 @@ export const proposalSchema = {
     "date",
     "total",
     "reference_number",
+    "payment_status",
+    "payment_evidence",
     "line_items",
     "suggested_category",
     "suggested_payment_source",
@@ -103,6 +105,17 @@ export const proposalSchema = {
         },
         { type: "null" },
       ],
+    },
+    payment_status: {
+      type: "string",
+      enum: ["paid", "unpaid", "unknown"],
+      description:
+        "Whether the document shows the money has ALREADY moved. paid = explicit evidence of settled payment; unpaid = explicit evidence payment is still owed; unknown = neither. Judge only from what is printed, never from what kind of vendor this is.",
+    },
+    payment_evidence: {
+      type: "string",
+      description:
+        "Short verbatim quote(s) supporting payment_status (e.g. 'Paid with Visa ••4242', 'Amount Due: $500, Due 12/30'). Empty string when payment_status is unknown.",
     },
     line_items: {
       type: "array",

@@ -44,6 +44,7 @@ import {
   archiveStatement,
   resolveStatementPath,
 } from "../storage/documents.js";
+import { renderEmailDocument } from "../storage/email-document.js";
 import { parseStatement } from "../parser/statement/index.js";
 import {
   getTransaction,
@@ -81,6 +82,11 @@ const MIME_BY_EXT = {
 };
 
 const VIEWABLE_MIMES = new Set(Object.values(MIME_BY_EXT));
+
+// Archived-document serving also covers email-body archives (.html, written
+// sanitized by storage/email-document.js). Kept out of MIME_BY_EXT so HTML
+// attachments are never treated as viewable receipt documents.
+const DOC_MIME_BY_EXT = { ...MIME_BY_EXT, html: "text/html; charset=utf-8" };
 
 function pickFirstViewableAttachment(attachments) {
   if (!Array.isArray(attachments)) return null;
@@ -442,6 +448,9 @@ export default async function apiRoutes(fastify, opts) {
     // Suggest workflow action + surface match candidates for the awaiting flow.
     // The LLM's reference_kind drives the default; the user can override.
     const llmKind = proposal?.proposal?.reference_number?.kind ?? row.reference_kind ?? null;
+    // payment_status: "paid" | "unpaid" | "unknown"; undefined on sidecars
+    // parsed before the field existed (fall back to the reference kind).
+    const paymentStatus = proposal?.proposal?.payment_status;
     let match_candidates = [];
     if (row.vendor && row.total != null) {
       match_candidates = await findMatchCandidates({ vendor: row.vendor, total: row.total });
@@ -450,8 +459,16 @@ export default async function apiRoutes(fastify, opts) {
     if (match_candidates.length > 0) {
       // A receipt-like entry where we already have an awaiting invoice. Suggest match.
       suggested_action = "match";
+    } else if (paymentStatus === "unpaid") {
+      suggested_action = "to_awaiting";
+    } else if (paymentStatus === "paid" || paymentStatus === "unknown") {
+      // "unknown" is typically an online order charged at checkout (invoice
+      // with no Paid stamp and no amount due). Suggest booking it; the UI
+      // warns to verify, and statement reconciliation flags it if the
+      // charge never appears.
+      suggested_action = "to_gl";
     } else if (llmKind === "invoice") {
-      // Invoice with no prior awaiting → save as awaiting payment.
+      // Legacy sidecar: invoice with no prior awaiting → awaiting payment.
       suggested_action = "to_awaiting";
     } else {
       suggested_action = "to_gl";
@@ -1476,7 +1493,13 @@ export default async function apiRoutes(fastify, opts) {
     }
     const att = pickFirstViewableAttachment(payload?.Attachments);
     if (!att) {
-      return reply.code(404).send({ error: "No archivable attachment in source payload" });
+      // Receipt embedded in the email body: show the same sanitized copy
+      // that approval will archive.
+      const html = renderEmailDocument(payload);
+      if (!html) {
+        return reply.code(404).send({ error: "No attachment or email body in source payload" });
+      }
+      return reply.header("Content-Type", "text/html; charset=utf-8").send(html);
     }
     const buffer = Buffer.from(att.Content, "base64");
     reply
@@ -1502,7 +1525,7 @@ export default async function apiRoutes(fastify, opts) {
     try {
       const buffer = await fs.readFile(absolute);
       const ext = path.extname(absolute).slice(1).toLowerCase();
-      const mime = MIME_BY_EXT[ext] || "application/octet-stream";
+      const mime = DOC_MIME_BY_EXT[ext] || "application/octet-stream";
       reply
         .header("Content-Type", mime)
         .header("Content-Disposition", `inline; filename="${path.basename(absolute)}"`)
@@ -1532,7 +1555,7 @@ export default async function apiRoutes(fastify, opts) {
     try {
       const buffer = await fs.readFile(absolute);
       const ext = path.extname(absolute).slice(1).toLowerCase();
-      const mime = MIME_BY_EXT[ext] || "application/octet-stream";
+      const mime = DOC_MIME_BY_EXT[ext] || "application/octet-stream";
       reply
         .header("Content-Type", mime)
         .header(

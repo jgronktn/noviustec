@@ -92,3 +92,31 @@ build complexity with nothing to render.
 Would reconsider when: the team grows past the founder and the new hires
 have strong React experience, OR if a canvas-tool implementation turns out
 to be materially harder in Vue's reactivity model than React's.
+## 2026-11 — Invoices are always parsed; payment status is a separate field
+
+The parser used to drop unpaid-looking invoices as `not_a_receipt`, which
+silently lost real expenses, e.g. JLCPCB invoices for orders charged at
+checkout, which carry no "Paid" stamp. Now every vendor invoice is extracted,
+and the parser reports `payment_status` (`paid` / `unpaid` / `unknown`),
+judged only from evidence printed on the document, never from what kind of
+vendor it is.
+
+Review suggestion: `unpaid` → AwaitingPayment; `paid` → GL; `unknown` → GL
+with a "verify it was charged" warning. `unknown` is overwhelmingly
+pay-at-checkout orders, and statement reconciliation catches a booked charge
+that never appears. We rejected letting the model assume payment from the
+vendor type: it would eventually book a Net-30 bill as cash spent and break
+cash basis.
+
+Would reconsider when: a per-vendor "pays at checkout" flag (learned from
+approvals) can turn `unknown` into `paid` for repeat vendors.
+
+## 2026-11 — Attachment-less email receipts are archived as sanitized HTML
+
+Vendors that send the receipt only in the email body used to end up with no
+document on the GL row. On approval we now archive the email (headers +
+body) as `.html` in the vendor's documents folder. It is sanitized
+(sanitize-html) and carries a no-script CSP `<meta>`, because the app opens
+documents as `blob:` URLs, which run with the app's origin. Raw vendor HTML
+would otherwise be able to run script in the user's session. We kept HTML
+rather than rendering to PDF to avoid a headless-browser dependency.
