@@ -1616,6 +1616,144 @@ export default async function apiRoutes(fastify, opts) {
   });
 
   // ─────────────────────────────────────────────────────────────────────────
+  // GET /api/documents/awaiting/:id — stream the document recorded on an
+  // AwaitingPayment row itself (fallback when no Documents row exists).
+  // ─────────────────────────────────────────────────────────────────────────
+  fastify.get("/api/documents/awaiting/:id", async (req, reply) => {
+    const aw = await getAwaiting(req.params.id);
+    if (!aw) return reply.code(404).send({ error: "Awaiting payment not found" });
+    if (!aw.document_path) {
+      return reply.code(404).send({ error: "No document archived for this invoice" });
+    }
+    const absolute = resolveDocumentPath({ companyId: COMPANY_ID, documentPath: aw.document_path });
+    if (!absolute) return reply.code(400).send({ error: "Invalid document path" });
+    try {
+      const buffer = await fs.readFile(absolute);
+      const ext = path.extname(absolute).slice(1).toLowerCase();
+      reply
+        .header("Content-Type", DOC_MIME_BY_EXT[ext] || "application/octet-stream")
+        .header("Content-Disposition", `inline; filename="${path.basename(absolute)}"`)
+        .send(buffer);
+    } catch {
+      return reply.code(404).send({ error: "Document file missing on disk" });
+    }
+  });
+
+  // ─────────────────────────────────────────────────────────────────────────
+  // GET /api/documents/for/:kind/:id — every archived document linked to
+  // a timeline item, so dialogs can offer View / Download.
+  //   kind = transaction | awaiting | statement
+  // Transactions and invoices share documents once paid (the invoice's
+  // Documents row is backfilled with the txn_id), so each side also
+  // pulls in the other's. Card-balance awaitings resolve to their
+  // statement PDF. Each entry carries the API path to stream it from.
+  // ─────────────────────────────────────────────────────────────────────────
+  fastify.get("/api/documents/for/:kind/:id", async (req, reply) => {
+    const { kind, id } = req.params;
+    const out = [];
+    const seenPaths = new Set();
+
+    const fileExists = async (abs) => {
+      if (!abs) return false;
+      try {
+        await fs.access(abs);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    const pushDoc = async ({ docId, label, documentPath, apiPath, filename, resolver = resolveDocumentPath }) => {
+      if (!documentPath || seenPaths.has(documentPath)) return;
+      seenPaths.add(documentPath);
+      const abs = resolver({ companyId: COMPANY_ID, documentPath });
+      out.push({
+        id: docId,
+        label,
+        filename: filename || path.basename(documentPath),
+        api_path: apiPath,
+        missing: !(await fileExists(abs)),
+      });
+    };
+    const pushStatement = async (stmtId) => {
+      const stmt = stmtId ? await getStatement(stmtId) : null;
+      if (!stmt?.document_path) return;
+      await pushDoc({
+        docId: stmt.id,
+        label: "Statement",
+        documentPath: stmt.document_path,
+        apiPath: `/api/documents/statement/${encodeURIComponent(stmt.id)}`,
+        filename: stmt.original_filename || path.basename(stmt.document_path),
+        resolver: resolveStatementPath,
+      });
+    };
+    const kindLabel = (k) =>
+      k ? k.charAt(0).toUpperCase() + k.slice(1) : "Document";
+
+    try {
+      if (kind === "statement") {
+        await pushStatement(id);
+        if (out.length === 0 && !(await getStatement(id))) {
+          return reply.code(404).send({ error: "Statement not found" });
+        }
+        return { documents: out };
+      }
+
+      if (kind !== "transaction" && kind !== "awaiting") {
+        return reply.code(400).send({ error: "kind must be transaction, awaiting or statement" });
+      }
+
+      let txn = null;
+      let aw = null;
+      if (kind === "transaction") {
+        txn = await getTransaction(id);
+        if (!txn) return reply.code(404).send({ error: "Transaction not found" });
+        const awaitings = await listAwaiting();
+        aw = awaitings.find((a) => a.paid_txn_id === txn.id) ?? null;
+      } else {
+        aw = await getAwaiting(id);
+        if (!aw) return reply.code(404).send({ error: "Awaiting payment not found" });
+        if (aw.paid_txn_id) txn = await getTransaction(aw.paid_txn_id);
+      }
+
+      const allDocs = await listDocuments();
+      const linked = allDocs.filter(
+        (d) => (txn && d.txn_id === txn.id) || (aw && d.awaiting_id === aw.id),
+      );
+      for (const d of linked) {
+        await pushDoc({
+          docId: d.id,
+          label: kindLabel(d.reference_kind) + (d.reference_number ? ` ${d.reference_number}` : ""),
+          documentPath: d.document_path,
+          apiPath: `/api/documents/by-id/${encodeURIComponent(d.id)}`,
+          filename: d.original_filename || d.filename,
+        });
+      }
+      if (aw?.document_path) {
+        await pushDoc({
+          docId: aw.id,
+          label: kindLabel(aw.reference_kind || "invoice") + (aw.reference_number ? ` ${aw.reference_number}` : ""),
+          documentPath: aw.document_path,
+          apiPath: `/api/documents/awaiting/${encodeURIComponent(aw.id)}`,
+        });
+      }
+      if (txn?.document_path) {
+        await pushDoc({
+          docId: txn.id,
+          label: kindLabel(txn.reference_kind || "receipt"),
+          documentPath: txn.document_path,
+          apiPath: `/api/documents/transaction/${encodeURIComponent(txn.id)}`,
+        });
+      }
+      // Card-balance obligations: the statement is the document.
+      if (aw?.statement_id) await pushStatement(aw.statement_id);
+      return { documents: out };
+    } catch (err) {
+      req.log.error({ err: err.message, kind, id }, "list linked documents failed");
+      return reply.code(500).send({ error: err.message });
+    }
+  });
+
+  // ─────────────────────────────────────────────────────────────────────────
   // GET /api/files/ledger — download the active company's ledger workbook.
   // The file lives outside the documents/ tree so it gets its own route.
   // ─────────────────────────────────────────────────────────────────────────

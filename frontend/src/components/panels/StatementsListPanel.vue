@@ -1,6 +1,6 @@
 <script setup>
 import { ref, inject } from "vue";
-import { downloadFile } from "../../api.js";
+import { downloadFile, openStatementDocument } from "../../api.js";
 
 const props = defineProps({
   data: { type: Object, required: true },
@@ -9,6 +9,20 @@ const props = defineProps({
 const token = inject("apiToken");
 const openReconciliation = inject("openReconciliation", null);
 const reconcilingId = ref(null);
+
+const viewingId = ref(null);
+async function viewStatement(entry) {
+  if (viewingId.value) return;
+  error.value = null;
+  viewingId.value = entry.id;
+  try {
+    await openStatementDocument(token.value, entry.id);
+  } catch (e) {
+    error.value = `Couldn't open statement: ${e.message}`;
+  } finally {
+    viewingId.value = null;
+  }
+}
 
 async function reconcile(entry) {
   if (!openReconciliation || reconcilingId.value) return;
@@ -138,6 +152,13 @@ function statusClass(status) {
                 title="Open the reconciliation panel for this statement"
                 @click="reconcile(e)"
               >{{ reconcilingId === e.id ? 'Opening…' : 'Reconcile' }}</button>
+              <button
+                v-if="e.download_path"
+                class="ghost reconcile"
+                :disabled="viewingId === e.id"
+                title="Open the statement PDF in a new tab"
+                @click="viewStatement(e)"
+              >{{ viewingId === e.id ? 'Opening…' : 'View' }}</button>
               <button
                 v-if="e.download_path"
                 class="ghost"

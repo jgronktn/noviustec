@@ -253,6 +253,19 @@ export async function openStatementDocument(token, statementId) {
   return openDocumentBlob(token, `/api/documents/statement/${encodeURIComponent(statementId)}`);
 }
 
+/** Every archived document linked to a transaction / awaiting / statement. */
+export const listLinkedDocuments = (token, kind, id) =>
+  request(
+    token,
+    "GET",
+    `/api/documents/for/${encodeURIComponent(kind)}/${encodeURIComponent(id)}`,
+  );
+
+/** Open any authenticated document API path (from listLinkedDocuments) in a new tab. */
+export async function openApiDocument(token, apiPath) {
+  return openDocumentBlob(token, apiPath);
+}
+
 /** Transfer + what it paid + its statement line on each side. */
 export const fetchTransferDetail = (token, transferId) =>
   request(token, "GET", `/api/transfers/${encodeURIComponent(transferId)}/detail`);

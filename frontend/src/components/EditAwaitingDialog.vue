@@ -1,6 +1,7 @@
 <script setup>
 import { ref, computed, onMounted, onBeforeUnmount, inject } from "vue";
 import { fetchAwaiting, updateAwaiting } from "../api.js";
+import DocumentLinks from "./DocumentLinks.vue";
 
 const props = defineProps({
   awaitingId: { type: String, required: true },
@@ -172,6 +173,8 @@ function fmtAmount(n, currency = "USD") {
         Status changes (mark paid, reject, write off) happen through the
         <em>Record payment</em> flow — not editable here.
       </p>
+
+      <DocumentLinks class="ed-docs" kind="awaiting" :id="awaitingId" />
 
       <div v-if="loading" class="ed-loading">Loading…</div>
 
@@ -392,6 +395,10 @@ function fmtAmount(n, currency = "USD") {
   border-radius: 3px;
   font-family: var(--font-mono);
   font-size: 0.7rem;
+}
+
+.ed-docs {
+  margin-bottom: 0.75rem;
 }
 
 .ed-loading {

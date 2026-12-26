@@ -7,6 +7,7 @@ import {
   getCategories,
   getPaymentSources,
 } from "../api.js";
+import DocumentLinks from "./DocumentLinks.vue";
 
 const props = defineProps({
   txnId: { type: String, required: true },
@@ -187,6 +188,8 @@ function fmtAmount(n, currency = "USD") {
         </div>
         <button class="ed-close" :disabled="submitting" @click="emit('cancel')" aria-label="Close">×</button>
       </header>
+
+      <DocumentLinks class="ed-docs" kind="transaction" :id="txnId" />
 
       <div v-if="loading" class="ed-loading">Loading…</div>
 
@@ -382,6 +385,10 @@ function fmtAmount(n, currency = "USD") {
 .ed-close:disabled {
   opacity: 0.5;
   cursor: not-allowed;
+}
+
+.ed-docs {
+  margin-bottom: 0.75rem;
 }
 
 .ed-loading {

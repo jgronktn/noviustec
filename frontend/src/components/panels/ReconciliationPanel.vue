@@ -9,6 +9,7 @@ import {
   getCategories,
   getPaymentSources,
 } from "../../api.js";
+import DocumentLinks from "../DocumentLinks.vue";
 
 const props = defineProps({
   data: { type: Object, required: true },
@@ -326,6 +327,13 @@ const hasError = computed(() => view.value && typeof view.value.error === "strin
       · Charges {{ fmt(view.statement.total_charges, view.statement.currency) }}
       · Payments {{ fmt(view.statement.total_payments, view.statement.currency) }}
     </p>
+
+    <DocumentLinks
+      v-if="view.statement?.id"
+      class="rc-docs"
+      kind="statement"
+      :id="view.statement.id"
+    />
 
     <p v-if="pickingError" class="rc-error">{{ pickingError }}</p>
 
@@ -1167,6 +1175,10 @@ const hasError = computed(() => view.value && typeof view.value.error === "strin
 .rc-picker-item.mismatch .rc-picker-btn {
   border-color: #fde68a;
   background: #fffdf5;
+}
+
+.rc-docs {
+  margin: 0.25rem 0 0.75rem;
 }
 
 /* ── Action row (Match… / Book as new… / Mark as transfer…) ─────── */
