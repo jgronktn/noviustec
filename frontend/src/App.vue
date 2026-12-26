@@ -1,5 +1,5 @@
 <script setup>
-import { ref, provide, onMounted, watch } from "vue";
+import { ref, provide, onMounted, watch, nextTick } from "vue";
 import TokenGate from "./components/TokenGate.vue";
 import InboxPanel from "./components/InboxPanel.vue";
 import PromptPanel from "./components/PromptPanel.vue";
@@ -8,7 +8,12 @@ import RecordPaymentDialog from "./components/RecordPaymentDialog.vue";
 import EditTransactionDialog from "./components/EditTransactionDialog.vue";
 import EditAwaitingDialog from "./components/EditAwaitingDialog.vue";
 import TransferDetailDialog from "./components/TransferDetailDialog.vue";
-import { fetchMainTimeline, fetchVendorTimeline } from "./api.js";
+import {
+  fetchMainTimeline,
+  fetchVendorTimeline,
+  fetchReconciliation,
+  reconcileStatement,
+} from "./api.js";
 
 // Injected by vite.config.js at build time. Hover the badge to see when
 // the bundle was built; the value is the short git SHA (with a "+" suffix
@@ -137,6 +142,43 @@ function clearPanels() {
   agentPanels.value = [];
 }
 
+// ── Open a statement's reconciliation panel directly ──────────────────
+// Same result as asking the agent to "reconcile <statement>": run the
+// auto-match first (idempotent; on card statements it may book merchant
+// refunds as an undoable ChangeLog batch), then push the panel. Any
+// existing panel for the same statement is replaced so it remounts with
+// fresh data. Inject `openReconciliation` and call it with a statement id.
+const dashboardEl = ref(null);
+
+async function openReconciliation(statementId) {
+  if (!statementId || !token.value) return;
+  let runResult = null;
+  try {
+    runResult = await reconcileStatement(token.value, statementId);
+  } catch {
+    // Auto-match failing shouldn't block viewing the statement.
+  }
+  const view = await fetchReconciliation(token.value, statementId);
+  agentPanels.value = agentPanels.value.filter(
+    (p) => !(p.kind === "reconciliation" && p.props?.statement?.id === statementId),
+  );
+  onAgentPanel({
+    id: `recon-${statementId}-${Date.now()}`,
+    kind: "reconciliation",
+    title: view?.statement?.source
+      ? `Reconciliation · ${view.statement.source}`
+      : "Reconciliation",
+    props: view,
+    createdAt: Date.now(),
+  });
+  await nextTick();
+  dashboardEl.value?.scrollTo?.({ top: 0, behavior: "smooth" });
+  if ((runResult?.matched ?? 0) > 0 || (runResult?.credits?.booked?.length ?? 0) > 0) {
+    signalLedgerChange();
+  }
+}
+provide("openReconciliation", openReconciliation);
+
 // ── Ledger-change refresh ─────────────────────────────────────────────
 // Anywhere the user mutates the books (approving a pending entry, paying
 // an awaiting invoice, etc.) calls signalLedgerChange() via inject. The
@@ -245,7 +287,7 @@ watch(token, (next, prev) => {
           <button @click="logout" class="ghost">Sign out</button>
         </div>
       </header>
-      <section class="dashboard">
+      <section ref="dashboardEl" class="dashboard">
         <DashboardPanel
           :token="token"
           :selected-id="selectedPendingId"

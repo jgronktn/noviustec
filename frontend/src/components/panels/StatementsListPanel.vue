@@ -7,6 +7,21 @@ const props = defineProps({
 });
 
 const token = inject("apiToken");
+const openReconciliation = inject("openReconciliation", null);
+const reconcilingId = ref(null);
+
+async function reconcile(entry) {
+  if (!openReconciliation || reconcilingId.value) return;
+  error.value = null;
+  reconcilingId.value = entry.id;
+  try {
+    await openReconciliation(entry.id);
+  } catch (e) {
+    error.value = `Couldn't open reconciliation: ${e.message}`;
+  } finally {
+    reconcilingId.value = null;
+  }
+}
 const downloading = ref(new Set());
 const error = ref(null);
 
@@ -116,6 +131,13 @@ function statusClass(status) {
               </span>
             </td>
             <td class="action">
+              <button
+                v-if="openReconciliation"
+                class="ghost reconcile"
+                :disabled="reconcilingId === e.id"
+                title="Open the reconciliation panel for this statement"
+                @click="reconcile(e)"
+              >{{ reconcilingId === e.id ? 'Opening…' : 'Reconcile' }}</button>
               <button
                 v-if="e.download_path"
                 class="ghost"
@@ -236,8 +258,8 @@ tr:hover td {
 }
 
 .action {
-  width: 38px;
   text-align: right;
+  white-space: nowrap;
 }
 
 .mono {
@@ -304,6 +326,13 @@ button.ghost {
 button.ghost:hover:not(:disabled) {
   background: #f5f5f0;
   color: var(--text);
+}
+
+button.ghost.reconcile {
+  font-size: 0.75rem;
+  border-color: var(--border);
+  color: var(--text);
+  margin-right: 0.25rem;
 }
 
 button.ghost:disabled {

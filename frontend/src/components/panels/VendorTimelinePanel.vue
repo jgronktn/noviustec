@@ -11,6 +11,24 @@ const props = defineProps({
 // contexts where the dialogs aren't mounted.
 const openEditDialog = inject("openEditDialog", null);
 const signalLedgerChange = inject("signalLedgerChange", () => {});
+const openReconciliation = inject("openReconciliation", null);
+
+// Statement cards (bank) and card-balance cards (card statements) open
+// the reconciliation panel for their statement.
+const reconcilingId = ref(null);
+const reconcileError = ref(null);
+async function runReconcile(statementId) {
+  if (!openReconciliation || !statementId || reconcilingId.value) return;
+  reconcilingId.value = statementId;
+  reconcileError.value = null;
+  try {
+    await openReconciliation(statementId);
+  } catch (e) {
+    reconcileError.value = `Couldn't open reconciliation: ${e.message}`;
+  } finally {
+    reconcilingId.value = null;
+  }
+}
 
 // Quick-add modals triggered by the buttons in the right-side header.
 // Direct-write (no agent proposal step) for fast manual entry of
@@ -54,6 +72,7 @@ function isLinkedActive(ev) {
 }
 
 function canEdit(ev) {
+  if (ev.kind === "statement" && openReconciliation) return true;
   if (!openEditDialog) return false;
   // Right-side payment cards always edit the GL row.
   if (ev.kind === "payment") return true;
@@ -76,6 +95,10 @@ function effectiveStatus(ev) {
 }
 
 async function handleCardClick(ev) {
+  if (ev.kind === "statement" && openReconciliation) {
+    await runReconcile(ev.id);
+    return;
+  }
   if (!openEditDialog) return;
 
   if (ev.kind === "payment") {
@@ -221,6 +244,7 @@ const monthGroups = computed(() => {
         matched “{{ data.query }}”
       </span>
     </header>
+    <p v-if="reconcileError" class="vt-reconcile-error">{{ reconcileError }}</p>
 
     <div v-if="data.rows.length === 0" class="vt-empty">
       No invoices or payments recorded for this vendor.
@@ -337,6 +361,13 @@ const monthGroups = computed(() => {
                 class="vt-card-stmt-check"
                 title="Settling transfer or payment is reconciled against a statement line"
               >✓</span>
+              <button
+                v-if="ev.is_transfer_obligation && ev.statement_id && openReconciliation"
+                class="vt-card-reconcile"
+                :disabled="reconcilingId === ev.statement_id"
+                title="Open the reconciliation panel for this card statement"
+                @click.stop="runReconcile(ev.statement_id)"
+              >{{ reconcilingId === ev.statement_id ? 'Opening…' : 'Reconcile →' }}</button>
             </div>
           </div>
 
@@ -357,7 +388,7 @@ const monthGroups = computed(() => {
                 { 'vt-card-deposit': ev.entry_type === 'income' },
                 { 'vt-card-statement-right': ev.kind === 'statement' },
               ]"
-              :title="ev.kind === 'transfer' ? 'Click for details' : canEdit(ev) ? 'Click to edit' : (ev.description || '')"
+              :title="ev.kind === 'transfer' ? 'Click for details' : ev.kind === 'statement' ? 'Click to reconcile this statement' : canEdit(ev) ? 'Click to edit' : (ev.description || '')"
               @click="handleCardClick(ev)"
             >
               <span class="vt-card-kind">{{ kindLabel(ev) }}</span>
@@ -955,6 +986,32 @@ const monthGroups = computed(() => {
   color: var(--ok);
   flex-shrink: 0;
   line-height: 1;
+}
+
+.vt-card-reconcile {
+  flex-shrink: 0;
+  margin-left: 0.15rem;
+  padding: 0.05rem 0.4rem;
+  font-size: 0.7rem;
+  line-height: 1.3;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--accent);
+  cursor: pointer;
+}
+.vt-card-reconcile:hover:not(:disabled) {
+  background: var(--accent);
+  color: #fff;
+}
+.vt-card-reconcile:disabled {
+  opacity: 0.6;
+  cursor: progress;
+}
+.vt-reconcile-error {
+  margin: 0.25rem 0;
+  font-size: 0.8rem;
+  color: #b91c1c;
 }
 
 .inv-overdue .vt-card-age {
