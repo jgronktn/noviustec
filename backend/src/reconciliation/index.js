@@ -253,7 +253,8 @@ async function refreshStatementStatus(statementId, lines) {
     (l) => l.matched_txn_id || l.matched_transfer_id,
   ).length;
   let status = "imported";
-  if (lines.length > 0 && resolved === lines.length) status = "reconciled";
+  // No activity → nothing to reconcile.
+  if (resolved === lines.length) status = "reconciled";
   else if (resolved > 0) status = "partially_reconciled";
   // Only write if changed — keep churn low.
   const stmt = await getStatement(statementId);

@@ -120,7 +120,8 @@ export function refreshStatementStatus(ctx, statementId) {
   const lines = ctx.rows(SHEETS.STATEMENT_LINES).filter((l) => l.statement_id === statementId);
   const resolved = lines.filter((l) => l.matched_txn_id || l.matched_transfer_id).length;
   let status = "imported";
-  if (lines.length > 0 && resolved === lines.length) status = "reconciled";
+  // No activity → nothing to reconcile.
+  if (resolved === lines.length) status = "reconciled";
   else if (resolved > 0) status = "partially_reconciled";
   if (ctx.get(SHEETS.STATEMENTS, statementId)) ctx.update(SHEETS.STATEMENTS, statementId, { status });
 }
