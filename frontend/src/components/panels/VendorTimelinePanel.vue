@@ -257,9 +257,22 @@ const monthGroups = computed(() => {
            and bank statements. -->
       <div v-if="!data.summary?.hide_side_totals" class="vt-totals">
         <div class="vt-side vt-left">
-          <div class="vt-total vt-total-left">
-            <span class="vt-total-label">Invoices &amp; Receipts</span>
-            <span class="vt-total-amount">{{ fmt(data.summary.total_left) }}</span>
+          <div class="vt-total-stack vt-total-stack-left">
+            <div class="vt-total vt-total-left">
+              <span class="vt-total-label">Invoices &amp; Receipts</span>
+              <span class="vt-total-amount">{{ fmt(data.summary.total_left) }}</span>
+            </div>
+            <div
+              class="vt-total vt-total-unpaid"
+              :class="{ 'vt-unpaid-zero': !(data.summary.outstanding_balance > 0) }"
+            >
+              <span class="vt-total-label">Unpaid</span>
+              <span class="vt-total-amount">{{ fmt(data.summary.outstanding_balance ?? 0) }}</span>
+              <span class="vt-cash-note">
+                {{ (data.summary.awaiting_count ?? 0) + (data.summary.overdue_count ?? 0) }}
+                open<template v-if="data.summary.overdue_count"> · {{ data.summary.overdue_count }} overdue</template>
+              </span>
+            </div>
           </div>
         </div>
         <div class="vt-axis vt-axis-spacer" />
@@ -294,7 +307,7 @@ const monthGroups = computed(() => {
             >
               <span class="vt-total-label">Cash</span>
               <span class="vt-total-amount mono">{{ fmt(data.summary.total_cash ?? 0) }}</span>
-              <span class="vt-cash-note">Income − Payments out</span>
+              <span class="vt-cash-note">Income − Invoices &amp; Receipts</span>
             </div>
           </div>
         </div>
@@ -546,6 +559,31 @@ const monthGroups = computed(() => {
    the left-side total isn't affected. */
 .vt-total-stack > .vt-total > *:last-child {
   margin-top: auto;
+}
+
+.vt-total-stack-left {
+  justify-content: flex-end;
+}
+.vt-total-stack-left > .vt-total {
+  align-self: stretch;
+}
+
+/* Unpaid invoices/receipts — amber while anything is outstanding. */
+.vt-total-unpaid {
+  border-color: #fde68a;
+  background: #fffbeb;
+}
+.vt-total-unpaid .vt-total-label,
+.vt-total-unpaid .vt-total-amount {
+  color: #b45309;
+}
+.vt-total-unpaid.vt-unpaid-zero {
+  border-color: var(--border);
+  background: var(--surface);
+}
+.vt-total-unpaid.vt-unpaid-zero .vt-total-label,
+.vt-total-unpaid.vt-unpaid-zero .vt-total-amount {
+  color: var(--text-muted);
 }
 
 .vt-total-deposits {
