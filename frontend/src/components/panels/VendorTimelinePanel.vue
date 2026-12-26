@@ -561,6 +561,12 @@ const monthGroups = computed(() => {
   margin-top: auto;
 }
 
+/* Invoices & Receipts has no button/note under its amount, so keep the
+   amount right under the label like the other cards. */
+.vt-total-stack > .vt-total-left > *:last-child {
+  margin-top: 0;
+}
+
 .vt-total-stack-left {
   justify-content: flex-end;
 }
