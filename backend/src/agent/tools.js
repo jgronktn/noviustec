@@ -24,10 +24,14 @@ export const TOOL_DEFINITIONS = [
   {
     name: "list_transactions",
     description:
-      "List rows from the General Ledger (approved expenses). Cash-basis: each row represents money that has moved. Filter by date range, category, or payment source.",
+      "List rows from the General Ledger (approved expenses). Cash-basis: each row represents money that has moved. Filter by date range, category, payment source, or vendor.",
     input_schema: {
       type: "object",
       properties: {
+        vendor: {
+          type: "string",
+          description: "Case-insensitive substring match on vendor ('jlc' matches 'JLCPCB').",
+        },
         from: {
           type: "string",
           description: "Inclusive start date in YYYY-MM-DD format.",
@@ -554,6 +558,209 @@ export const TOOL_DEFINITIONS = [
           description: "Optional title.",
         },
       },
+    },
+  },
+  {
+    name: "get_transfer_detail",
+    description:
+      "Details of a transfer between our own accounts (e.g. paying the card from checking): amount, from → to, the card balance or invoice it paid (with that statement's period and closing balance), any other transfers that paid the same balance, and the statement line it matched on each account's statement. Give the id if you have it; otherwise search by date / amount / account — a single hit returns the detail, several return candidates to pick from. Use this instead of reading statement PDFs for transfer questions.",
+    input_schema: {
+      type: "object",
+      properties: {
+        id: { type: "string", description: "Transfer id (xfer_...), if known." },
+        date: { type: "string", description: "YYYY-MM-DD; matches within ±3 days." },
+        amount: { type: "number", description: "Transfer amount (±$0.01)." },
+        account: { type: "string", description: "Substring of either account name or its last 4 digits, e.g. '9475'." },
+      },
+    },
+  },
+  // ── Corrections ───────────────────────────────────────────────────────
+  // These WRITE to the books immediately (decision 2026-12). Every call is
+  // one atomic batch in the ChangeLog sheet and can be undone.
+  {
+    name: "correct_transaction",
+    description:
+      "Fix fields on an existing ledger (GL) entry. WRITES IMMEDIATELY (undoable). Use when the user asks to correct an entry, or agrees to a fix you proposed. Look the entry up first (list_transactions / show_transaction_table) to get its id. If the new amount or payment source no longer matches the statement line it was reconciled to, that line is unmatched automatically and reported in `effects`. category and payment_source must be existing names (get_categories / get_payment_sources).",
+    input_schema: {
+      type: "object",
+      required: ["id", "changes", "reason"],
+      properties: {
+        id: { type: "string", description: "GL entry id (txn_...)." },
+        changes: {
+          type: "object",
+          additionalProperties: false,
+          description: "Only the fields to change.",
+          properties: {
+            vendor: { type: "string" },
+            date: { type: "string", description: "YYYY-MM-DD" },
+            amount: { type: "number", description: "Positive amount." },
+            currency: { type: "string" },
+            category: { type: "string" },
+            payment_source: { type: ["string", "null"] },
+            reference_number: { type: ["string", "null"] },
+            reference_kind: { type: ["string", "null"] },
+            description: { type: "string" },
+            notes: { type: "string" },
+            entry_type: { type: "string", enum: ["expense", "income"] },
+          },
+        },
+        reason: { type: "string", description: "Short why, in the user's terms (logged in the ChangeLog)." },
+      },
+    },
+  },
+  {
+    name: "delete_transaction",
+    description:
+      "Delete a ledger entry that should not exist (e.g. booked in error). WRITES IMMEDIATELY (undoable). Its links are released, not broken: a matched statement line is unmatched, an invoice it paid becomes outstanding again, its documents are detached (files kept). For a DUPLICATE of another entry use merge_transactions instead, which keeps those links on the surviving entry.",
+    input_schema: {
+      type: "object",
+      required: ["id", "reason"],
+      properties: {
+        id: { type: "string", description: "GL entry id (txn_...)." },
+        reason: { type: "string" },
+      },
+    },
+  },
+  {
+    name: "merge_transactions",
+    description:
+      "Merge a duplicate ledger entry into the one to keep. WRITES IMMEDIATELY (undoable). Documents, the statement match and any invoice settlement move from remove_id to keep_id, optional `changes` are applied to keep_id, then remove_id is deleted. Prefer keeping the entry that is reconciled to a statement or has the better documents.",
+    input_schema: {
+      type: "object",
+      required: ["keep_id", "remove_id", "reason"],
+      properties: {
+        keep_id: { type: "string" },
+        remove_id: { type: "string" },
+        changes: {
+          type: "object",
+          description: "Optional fields to fix on the kept entry (same fields as correct_transaction).",
+        },
+        reason: { type: "string" },
+      },
+    },
+  },
+  {
+    name: "correct_document",
+    description:
+      "Fix an archived document's record (list_documents / show_file_list give ids). WRITES IMMEDIATELY (undoable). Changing vendor/date/reference re-files the file into the right vendor folder with a matching name (moved, never overwritten; every pointer is updated). txn_id / awaiting_id re-link it to the right ledger entry or invoice (null to unlink); the entry's primary document follows.",
+    input_schema: {
+      type: "object",
+      required: ["id", "changes", "reason"],
+      properties: {
+        id: { type: "string", description: "Document id (doc_...)." },
+        changes: {
+          type: "object",
+          additionalProperties: false,
+          properties: {
+            vendor: { type: "string" },
+            date: { type: "string", description: "YYYY-MM-DD" },
+            reference_kind: { type: ["string", "null"] },
+            reference_number: { type: ["string", "null"] },
+            txn_id: { type: ["string", "null"] },
+            awaiting_id: { type: ["string", "null"] },
+          },
+        },
+        reason: { type: "string" },
+      },
+    },
+  },
+  {
+    name: "attach_inbox_document",
+    description:
+      "Attach the document(s) from an inbox item (a received email or upload) to an EXISTING ledger entry instead of booking a new one — e.g. the receipt for an entry that was entered by hand or from a statement line. Archives the file(s), links them, and marks the inbox item approved. WRITES IMMEDIATELY (undoable; the archived file stays on disk).",
+    input_schema: {
+      type: "object",
+      required: ["pending_id", "txn_id", "reason"],
+      properties: {
+        pending_id: { type: "string", description: "Inbox item id (pnd_...)." },
+        txn_id: { type: "string" },
+        reason: { type: "string" },
+      },
+    },
+  },
+  {
+    name: "correct_awaiting",
+    description:
+      "Fix an awaiting-payment invoice (vendor, date, amount, reference, description, notes), or void it (status written_off) / un-void it (status awaiting). WRITES IMMEDIATELY (undoable). Paid status can't be changed here — it follows the paying ledger entry.",
+    input_schema: {
+      type: "object",
+      required: ["id", "changes", "reason"],
+      properties: {
+        id: { type: "string", description: "Awaiting id (apw_...)." },
+        changes: {
+          type: "object",
+          additionalProperties: false,
+          properties: {
+            vendor: { type: "string" },
+            date: { type: "string" },
+            amount: { type: "number" },
+            currency: { type: "string" },
+            reference_number: { type: ["string", "null"] },
+            reference_kind: { type: ["string", "null"] },
+            description: { type: "string" },
+            notes: { type: "string" },
+            status: { type: "string", enum: ["awaiting", "written_off"] },
+          },
+        },
+        reason: { type: "string" },
+      },
+    },
+  },
+  {
+    name: "delete_awaiting",
+    description:
+      "Delete an awaiting-payment invoice that shouldn't exist (e.g. a duplicate). WRITES IMMEDIATELY (undoable). Refused if a payment already settles it. Its documents are detached, files kept.",
+    input_schema: {
+      type: "object",
+      required: ["id", "reason"],
+      properties: { id: { type: "string" }, reason: { type: "string" } },
+    },
+  },
+  {
+    name: "correct_inbox_item",
+    description:
+      "Fix the parsed fields of an inbox item that hasn't been booked yet (so the review form opens with the right values), or reject it (status rejected, e.g. a duplicate or spam) / restore it (status pending). WRITES IMMEDIATELY (undoable). Booked items can't be changed here — correct the ledger entry instead.",
+    input_schema: {
+      type: "object",
+      required: ["id", "reason"],
+      properties: {
+        id: { type: "string", description: "Inbox item id (pnd_...)." },
+        changes: {
+          type: "object",
+          additionalProperties: false,
+          properties: {
+            vendor: { type: "string" },
+            date: { type: "string" },
+            total: { type: "number" },
+            currency: { type: "string" },
+            reference_number: { type: ["string", "null"] },
+            reference_kind: { type: ["string", "null"] },
+            suggested_category: { type: "string" },
+            suggested_source: { type: "string" },
+          },
+        },
+        status: { type: "string", enum: ["pending", "rejected"] },
+        reason: { type: "string" },
+      },
+    },
+  },
+  {
+    name: "undo_change",
+    description:
+      "Undo one correction batch by its batch_id (returned by every correction tool, or from show_change_log). Refused, changing nothing, if any affected row was edited again since.",
+    input_schema: {
+      type: "object",
+      required: ["batch_id"],
+      properties: { batch_id: { type: "string", description: "chg_..." } },
+    },
+  },
+  {
+    name: "show_change_log",
+    description:
+      "Render the recent corrections (who changed what, before → after, with Undo buttons). Use for 'what did you change', 'show recent edits', 'undo that' when you need the batch id.",
+    input_schema: {
+      type: "object",
+      properties: { limit: { type: "number", description: "Max batches (default 15)." } },
     },
   },
   {

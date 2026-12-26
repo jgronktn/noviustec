@@ -7,6 +7,7 @@ import DashboardPanel from "./components/DashboardPanel.vue";
 import RecordPaymentDialog from "./components/RecordPaymentDialog.vue";
 import EditTransactionDialog from "./components/EditTransactionDialog.vue";
 import EditAwaitingDialog from "./components/EditAwaitingDialog.vue";
+import TransferDetailDialog from "./components/TransferDetailDialog.vue";
 import { fetchMainTimeline, fetchVendorTimeline } from "./api.js";
 
 // Injected by vite.config.js at build time. Hover the badge to see when
@@ -275,6 +276,12 @@ watch(token, (next, prev) => {
     v-if="editDialog?.kind === 'awaiting'"
     :awaiting-id="editDialog.id"
     @success="handleEditSuccess"
+    @cancel="handleEditCancel"
+  />
+
+  <TransferDetailDialog
+    v-if="editDialog?.kind === 'transfer'"
+    :transfer-id="editDialog.id"
     @cancel="handleEditCancel"
   />
 </template>

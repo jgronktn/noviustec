@@ -120,3 +120,79 @@ body) as `.html` in the vendor's documents folder. It is sanitized
 documents as `blob:` URLs, which run with the app's origin. Raw vendor HTML
 would otherwise be able to run script in the user's session. We kept HTML
 rather than rendering to PDF to avoid a headless-browser dependency.
+
+## 2026-12 — The agent may correct the books directly, with a change log and undo
+
+Reverses part of "propose-then-approve for writes", at the founder's
+request. Fixing errors (a duplicate, a wrong category, a misfiled receipt)
+through an approval card for each fix was too slow to be useful. The agent
+can now edit, delete and merge GL entries, fix awaiting invoices and inbox
+items, re-file or re-link archived documents, and attach an inbox item's
+document to an existing entry. These changes take effect immediately.
+
+Booking *new* money (approving a receipt, `propose_transaction`) still
+needs the user's click. Only corrections to existing records are direct.
+
+Safeguards that make this acceptable:
+- Every correction is one atomic workbook write that also appends to an
+  append-only `ChangeLog` sheet (before/after per row, batch id, actor,
+  reason). There are no partial corrections.
+- Any batch can be undone (Undo button on the change panel, or the
+  agent's `undo_change`). Undo refuses, changing nothing, if an affected
+  row was edited after the batch, so it never clobbers newer edits.
+- Links are kept consistent rather than broken: an edit that no longer
+  agrees with its matched statement line unmatches it, deleting a payment
+  reopens the invoice it settled, and merging carries documents, statement
+  match and settlement to the surviving entry. All of this is reported back.
+- Archived files are moved/renamed, never deleted or overwritten.
+- The prompt requires the agent to act only when the user asks for (or
+  agrees to) a fix, to look up ids rather than guess, and to confirm before
+  changing more than 5 rows. That's prompt-level, not enforced in code.
+
+Would reconsider when: there are multiple users (corrections then need
+per-user permissions), or if the change log shows the agent making fixes
+nobody asked for.
+
+## 2026-12 — Refunds are negative expenses; card-statement credits are booked automatically
+
+**Representation.** A merchant refund or credit is a GL row with
+`entry_type: expense` and a **negative** amount, in the same category as the
+charge it reverses, linked by `refund_of_txn_id`. It is a contra-expense, not
+income. Booking it as income would inflate both revenue and spend. With the
+negative amount, P&L, monthly spend, vendor totals and the timeline net out
+with no special cases, and it's how QuickBooks/Xero import card credits.
+The existing "Refund / Reimbursement" income category stays for money from
+customers/partners, not vendor refunds.
+
+**Automatic booking.** When a card statement is uploaded (only if its lines
+add up to the balances) or reconciled, each credit line nothing matched is
+handled:
+- Card payments ("PAYMENT FROM CHK …") are skipped. They are transfers.
+- Lines already matched on another upload of the same statement are skipped.
+- A refund of a booked charge (same merchant, card and amount, within 90 days
+  before) is booked as a negative expense linked to that charge.
+- A refund of a charge that was never booked (the charge line is on the
+  statement but not in the GL) gets both rows booked, so the pair nets to
+  $0 and both statement lines match.
+- Otherwise it's a partial refund, booked with the merchant's latest
+  vendor/category and no link.
+
+All of it runs as one `ChangeLog` batch (actor `auto`), so it can be undone.
+This is an exception to "new money needs an Approve click": the bank
+statement is the authoritative record of the credit, and the goal is a
+ledger that nets to the statement without hand-entering every refund.
+
+**Bugs fixed along the way:**
+- The statement balance check had the sign backwards for credit cards, so
+  every card statement was flagged "needs attention". A card balance goes
+  *up* with charges.
+- `source_kind` was never saved on Statements.
+- A transfer could match only one statement line in total, so card-payment
+  credits never matched once the checking side had. Each side now matches
+  once.
+- Reconciliation status now requires credits to be resolved too.
+- Monthly spend and the P&L counted deposits as spending.
+
+Would reconsider when: refunds arrive for charges older than 90 days often
+enough to need a manual-link UI, or partial refunds need a split link to
+the specific charge.

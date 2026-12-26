@@ -25,6 +25,30 @@ import {
   findStatementBySource,
 } from "../reconciliation/index.js";
 import { resolveStatementPath } from "../storage/documents.js";
+import * as corrections from "../ledger/corrections.js";
+import { undoBatch, listChangeBatches } from "../ledger/changelog.js";
+import { getTransferDetail } from "../ledger/transfer-detail.js";
+
+// Correction tools write immediately; each is one undoable ChangeLog batch.
+const CORRECTION_TOOLS = {
+  correct_transaction: (a) => corrections.correctTransaction({ id: a.id, patch: a.changes }, meta(a)),
+  delete_transaction: (a) => corrections.deleteTransaction({ id: a.id }, meta(a)),
+  merge_transactions: (a) =>
+    corrections.mergeTransactions({ keep_id: a.keep_id, remove_id: a.remove_id, patch: a.changes }, meta(a)),
+  correct_document: (a) => corrections.correctDocument({ id: a.id, patch: a.changes }, meta(a)),
+  attach_inbox_document: (a) =>
+    corrections.attachSourceToTransaction({ pending_id: a.pending_id, txn_id: a.txn_id }, meta(a)),
+  correct_awaiting: (a) => corrections.correctAwaiting({ id: a.id, patch: a.changes }, meta(a)),
+  delete_awaiting: (a) => corrections.deleteAwaiting({ id: a.id }, meta(a)),
+  correct_inbox_item: (a) =>
+    corrections.correctPending({ id: a.id, patch: a.changes, status: a.status }, meta(a)),
+};
+const meta = (a) => ({ actor: "agent", reason: a.reason });
+
+async function changePanel(batchId, title) {
+  const batches = batchId ? await listChangeBatches({ batchId, limit: 1 }) : [];
+  return { kind: "change_log", title, props: { batches, fresh: true } };
+}
 
 const AGENT_COMPANY_ID = process.env.NOVIUSTEC_COMPANY_ID || "default";
 
@@ -63,6 +87,9 @@ function scrubTransaction(r) {
     reference_number: r.reference_number ?? null,
     reference_kind: r.reference_kind ?? null,
     notes: r.notes ?? "",
+    entry_type: r.entry_type ?? "expense",
+    document_path: r.document_path ?? null,
+    refund_of_txn_id: r.refund_of_txn_id ?? null,
   };
 }
 
@@ -119,12 +146,15 @@ async function computePnl({ from, to }) {
   }
   const rows = await listTransactions({ from, to });
   const buckets = new Map();
-  let totalExpense = 0;
+  let totalExpense = 0; // net of refunds (negative expense rows)
+  let totalIncome = 0;
   for (const r of rows) {
     const cat = r.category || "(uncategorized)";
     const amount = Number(r.amount) || 0;
-    totalExpense += amount;
-    const b = buckets.get(cat) ?? { category: cat, total: 0, count: 0 };
+    const isIncome = r.entry_type === "income";
+    if (isIncome) totalIncome += amount;
+    else totalExpense += amount;
+    const b = buckets.get(cat) ?? { category: cat, type: isIncome ? "income" : "expense", total: 0, count: 0 };
     b.total += amount;
     b.count += 1;
     buckets.set(cat, b);
@@ -137,6 +167,7 @@ async function computePnl({ from, to }) {
     count: rows.length, // mirrors total_count so the UI pill shows N transactions
     total_count: rows.length,
     total_expense: Math.round(totalExpense * 100) / 100,
+    total_income: Math.round(totalIncome * 100) / 100,
     totals_by_category,
   };
 }
@@ -426,6 +457,8 @@ export async function buildTimelineProps({ vendor = null, from, to } = {}) {
       id: r.id,
       kind: entryType === "income" ? "deposit" : "payment",
       entry_type: entryType,
+      // Negative expense = a refund/credit back from the vendor.
+      is_refund: entryType === "expense" && Number(r.amount) < 0,
       date: isoDate(r.date),
       amount: Math.round(Number(r.amount) * 100) / 100,
       currency: r.currency ?? "USD",
@@ -710,13 +743,90 @@ export async function runTool(name, input) {
       return { count: rows.length, entries: rows.map(scrubPending) };
     }
     case "list_transactions": {
-      const rows = await listTransactions({
+      let rows = await listTransactions({
         from: args.from,
         to: args.to,
         category: args.category,
         payment_source: args.payment_source,
       });
+      if (args.vendor) rows = rows.filter((r) => vendorMatches(r.vendor, args.vendor));
       return { count: rows.length, transactions: rows.map(scrubTransaction) };
+    }
+
+    case "correct_transaction":
+    case "delete_transaction":
+    case "merge_transactions":
+    case "correct_document":
+    case "attach_inbox_document":
+    case "correct_awaiting":
+    case "delete_awaiting":
+    case "correct_inbox_item": {
+      const result = await CORRECTION_TOOLS[name](args);
+      if (!result.batch_id) {
+        return { changed: false, note: "Nothing changed — the values were already as requested." };
+      }
+      return {
+        __panel: await changePanel(result.batch_id, `Changed · ${args.reason}`),
+        changed: true,
+        batch_id: result.batch_id,
+        changes: result.changes.map(({ entity, entity_id, op, before, after }) => ({ entity, entity_id, op, before, after })),
+        effects: result.effects ?? [],
+      };
+    }
+
+    case "get_transfer_detail": {
+      let id = args.id;
+      if (!id) {
+        if (!args.date && args.amount == null && !args.account) {
+          throw new Error("Give an id, or at least one of date / amount / account");
+        }
+        const near = (d) =>
+          !args.date || Math.abs(Date.parse(isoDate(d)) - Date.parse(args.date)) <= 3 * 86400000;
+        const acct = String(args.account ?? "").toLowerCase();
+        const hits = (await listTransfers()).filter(
+          (t) =>
+            near(t.date) &&
+            (args.amount == null || Math.abs(Number(t.amount) - Number(args.amount)) < 0.01) &&
+            (!acct ||
+              String(t.from_source ?? "").toLowerCase().includes(acct) ||
+              String(t.to_source ?? "").toLowerCase().includes(acct)),
+        );
+        if (hits.length === 0) return { found: 0, note: "No transfer matches those filters." };
+        if (hits.length > 1) {
+          return {
+            found: hits.length,
+            candidates: hits.slice(0, 15).map((t) => ({
+              id: t.id, date: isoDate(t.date), amount: t.amount,
+              from_source: t.from_source, to_source: t.to_source,
+            })),
+          };
+        }
+        id = hits[0].id;
+      }
+      const detail = await getTransferDetail(id);
+      if (!detail) throw new Error(`Transfer not found: ${id}`);
+      return detail;
+    }
+
+    case "undo_change": {
+      const result = await undoBatch(args.batch_id, { actor: "agent" });
+      return {
+        __panel: await changePanel(result.batch_id, `Undid ${args.batch_id}`),
+        undone: args.batch_id,
+        undo_batch_id: result.batch_id,
+      };
+    }
+
+    case "show_change_log": {
+      const batches = await listChangeBatches({ limit: Math.min(Number(args.limit) || 15, 50) });
+      return {
+        __panel: { kind: "change_log", title: "Recent corrections", props: { batches } },
+        count: batches.length,
+        batches: batches.map((b) => ({
+          batch_id: b.batch_id, at: b.at, actor: b.actor, reason: b.reason,
+          undone: !!b.undone_at, changes: b.changes.length,
+        })),
+      };
     }
     case "list_awaiting_payment": {
       let rows = await listAwaiting({ status: args.status ?? "awaiting" });
@@ -759,7 +869,10 @@ export async function runTool(name, input) {
       const from = args.from || defaultFrom;
       const to = args.to || defaultTo;
 
-      let txns = await listTransactions({ from, to });
+      // Spend only: deposits (income rows) aren't spending.
+      let txns = (await listTransactions({ from, to })).filter(
+        (t) => t.entry_type !== "income",
+      );
 
       // Vendor filter — same case-insensitive substring shape used
       // everywhere else in the agent ('anthropic' matches 'Anthropic, PBC').
@@ -815,7 +928,8 @@ export async function runTool(name, input) {
           months.set(ym, { month: ym, total: 0, count: 0 });
         }
         const bucket = months.get(ym);
-        bucket.total += Math.abs(Number(t.amount) || 0);
+        // Signed: refunds are negative expense rows and net against spend.
+        bucket.total += Number(t.amount) || 0;
         bucket.count += 1;
       }
 
@@ -1336,6 +1450,11 @@ export async function runTool(name, input) {
         statement_id: statementId,
         auto_matched_now: matchResult.matched,
         attempted: matchResult.attempted,
+        // Card statements: merchant refunds booked automatically (undoable
+        // ChangeLog batch) and credits deliberately left alone.
+        refunds_booked: matchResult.credits?.booked ?? [],
+        credits_skipped: matchResult.credits?.skipped ?? [],
+        refunds_change_batch_id: matchResult.credits?.batch_id ?? null,
         counts: view?.counts ?? null,
       };
     }

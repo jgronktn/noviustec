@@ -108,14 +108,16 @@ async function reparse() {
     detail.value = d;
     const p = d.proposal?.proposal;
     form.value = {
-      vendor: p?.vendor?.name || d.vendor || "",
-      date: p?.date || (d.date ? new Date(d.date).toISOString().slice(0, 10) : ""),
-      total: p?.total?.amount ?? d.total ?? 0,
-      currency: p?.total?.currency || d.currency || "USD",
-      category: p?.suggested_category || d.suggested_category || "",
-      payment_source: p?.suggested_payment_source || d.suggested_source || null,
-      reference_number: p?.reference_number?.value || d.reference_number || "",
-      reference_kind: p?.reference_number?.kind || d.reference_kind || "",
+      // Row first: it starts as the parser's output and may have been
+      // corrected since (agent correct_inbox_item); the sidecar is not.
+      vendor: d.vendor || p?.vendor?.name || "",
+      date: d.date ? new Date(d.date).toISOString().slice(0, 10) : p?.date || "",
+      total: d.total ?? p?.total?.amount ?? 0,
+      currency: d.currency || p?.total?.currency || "USD",
+      category: d.suggested_category || p?.suggested_category || "",
+      payment_source: d.suggested_source || p?.suggested_payment_source || null,
+      reference_number: d.reference_number || p?.reference_number?.value || "",
+      reference_kind: d.reference_kind || p?.reference_number?.kind || "",
       description: "",
       notes: "",
       action: d.suggested_action || "to_gl",
@@ -153,14 +155,16 @@ onMounted(async () => {
     // pending row's denormalized fields as a fallback.
     const p = d.proposal?.proposal;
     form.value = {
-      vendor: p?.vendor?.name || d.vendor || "",
-      date: p?.date || (d.date ? new Date(d.date).toISOString().slice(0, 10) : ""),
-      total: p?.total?.amount ?? d.total ?? 0,
-      currency: p?.total?.currency || d.currency || "USD",
-      category: p?.suggested_category || d.suggested_category || "",
-      payment_source: p?.suggested_payment_source || d.suggested_source || null,
-      reference_number: p?.reference_number?.value || d.reference_number || "",
-      reference_kind: p?.reference_number?.kind || d.reference_kind || "",
+      // Row first: it starts as the parser's output and may have been
+      // corrected since (agent correct_inbox_item); the sidecar is not.
+      vendor: d.vendor || p?.vendor?.name || "",
+      date: d.date ? new Date(d.date).toISOString().slice(0, 10) : p?.date || "",
+      total: d.total ?? p?.total?.amount ?? 0,
+      currency: d.currency || p?.total?.currency || "USD",
+      category: d.suggested_category || p?.suggested_category || "",
+      payment_source: d.suggested_source || p?.suggested_payment_source || null,
+      reference_number: d.reference_number || p?.reference_number?.value || "",
+      reference_kind: d.reference_kind || p?.reference_number?.kind || "",
       description: "",
       notes: "",
       action: d.suggested_action || "to_gl",

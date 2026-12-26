@@ -26,6 +26,7 @@ export const SHEETS = {
   STATEMENTS: "Statements",
   STATEMENT_LINES: "StatementLines",
   TRANSFERS: "Transfers",
+  CHANGELOG: "ChangeLog",
 };
 
 export const COLUMNS = {
@@ -85,6 +86,10 @@ export const COLUMNS = {
     // proceeds, refunds received, etc.). Null on legacy rows is
     // treated as "expense".
     { header: "Entry_Type", key: "entry_type", width: 10 },
+    // Refunds/credits are expense rows with a NEGATIVE amount (they net
+    // against the category they reverse). This points at the charge
+    // being refunded, when known. Appended last: columns are append-only.
+    { header: "Refund_Of_TXN_ID", key: "refund_of_txn_id", width: 16 },
   ],
   [SHEETS.AWAITING]: [
     { header: "ID", key: "id", width: 16 },
@@ -182,6 +187,23 @@ export const COLUMNS = {
     { header: "Pending_ID", key: "pending_id", width: 16 },
     { header: "Created_At", key: "created_at", width: 22 },
     { header: "Created_By", key: "created_by", width: 12 }, // user | agent | auto-statement
+  ],
+  // Append-only audit trail for corrections (see ledger/changelog.js).
+  // One row per row-level change; a batch_id groups the rows of one
+  // correction so it can be undone as a unit. before/after are JSON.
+  [SHEETS.CHANGELOG]: [
+    { header: "ID", key: "id", width: 16 },
+    { header: "Batch_ID", key: "batch_id", width: 16 },
+    { header: "At", key: "at", width: 22 },
+    { header: "Actor", key: "actor", width: 10 }, // agent | user
+    { header: "Reason", key: "reason", width: 50 },
+    { header: "Entity", key: "entity", width: 16 }, // sheet name, or "file"
+    { header: "Entity_ID", key: "entity_id", width: 22 },
+    { header: "Op", key: "op", width: 10 }, // update | insert | delete | move_file
+    { header: "Before_JSON", key: "before_json", width: 60 },
+    { header: "After_JSON", key: "after_json", width: 60 },
+    { header: "Undone_At", key: "undone_at", width: 22 },
+    { header: "Undone_By_Batch", key: "undone_by_batch", width: 16 },
   ],
 };
 

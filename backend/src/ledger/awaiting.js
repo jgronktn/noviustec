@@ -135,7 +135,7 @@ export async function markAwaitingWrittenOff(id, { note } = {}) {
   });
 }
 
-const AWAITING_PATCHABLE_FIELDS = new Set([
+export const AWAITING_PATCHABLE_FIELDS = new Set([
   "vendor",
   "date",
   "amount",

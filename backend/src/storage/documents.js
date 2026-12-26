@@ -168,13 +168,12 @@ export async function archiveAttachments({
       idx: 0,
       ext: "html",
     });
-    const absolutePath = path.join(vendorDir, filename);
-    await fs.writeFile(absolutePath, html, "utf-8");
+    const { absolutePath, filename: finalName } = await writeNew(vendorDir, filename, html);
     return [
       {
-        document_path: path.posix.join("documents", vendorSlug, filename),
+        document_path: path.posix.join("documents", vendorSlug, finalName),
         absolute_path: absolutePath,
-        filename,
+        filename: finalName,
         original_filename: payload?.Subject ? `${payload.Subject} (email)` : "email",
         reference_kind: reference?.kind ?? null,
         reference_number: reference?.value ?? null,
@@ -222,13 +221,16 @@ export async function archiveAttachments({
       ext,
     });
 
-    const absolutePath = path.join(vendorDir, filename);
-    await fs.writeFile(absolutePath, Buffer.from(att.Content, "base64"));
+    const { absolutePath, filename: finalName } = await writeNew(
+      vendorDir,
+      filename,
+      Buffer.from(att.Content, "base64"),
+    );
 
     records.push({
-      document_path: path.posix.join("documents", vendorSlug, filename),
+      document_path: path.posix.join("documents", vendorSlug, finalName),
       absolute_path: absolutePath,
-      filename,
+      filename: finalName,
       original_filename: att.Name ?? null,
       reference_kind: kind,
       reference_number: value,
@@ -315,7 +317,7 @@ function parseFilenameForRefAndKind(filename) {
   return { kind, value: after };
 }
 
-function buildFilename({ date, reference, vendorSlug, pendingId, idx, ext }) {
+export function buildFilename({ date, reference, vendorSlug, pendingId, idx, ext }) {
   const datePart = date && /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : "undated";
   if (reference?.value && reference?.kind) {
     return `${datePart}_${reference.kind}-${sanitizeRef(reference.value)}.${ext}`;
@@ -325,6 +327,24 @@ function buildFilename({ date, reference, vendorSlug, pendingId, idx, ext }) {
   const suffix = (pendingId || "").replace(/^pnd_/, "") || "noref";
   const idxPart = typeof idx === "number" && idx > 0 ? `-${idx + 1}` : "";
   return `${datePart}_${vendorSlug}-${suffix}${idxPart}.${ext}`;
+}
+
+// Create-only write: never overwrite an archived file. On a name clash
+// (two docs with the same date + reference) append -2, -3, ...
+async function writeNew(dir, filename, data) {
+  const ext = path.extname(filename);
+  const stem = filename.slice(0, filename.length - ext.length);
+  for (let i = 1; i < 100; i++) {
+    const name = i === 1 ? filename : `${stem}-${i}${ext}`;
+    const absolutePath = path.join(dir, name);
+    try {
+      await fs.writeFile(absolutePath, data, { flag: "wx" });
+      return { absolutePath, filename: name };
+    } catch (err) {
+      if (err.code !== "EEXIST") throw err;
+    }
+  }
+  throw new Error(`No free filename for ${filename} in ${dir}`);
 }
 
 export function slugify(s) {

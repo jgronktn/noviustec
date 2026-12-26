@@ -21,9 +21,13 @@ import {
   listStatementLines,
   listTransactions,
   listTransfers,
+  getPaymentSources,
   updateStatementLine,
   updateStatement,
 } from "../ledger/index.js";
+import { expectedLineAmount } from "../ledger/corrections.js";
+import { bookStatementCredits } from "./credits.js";
+import { sourceMatches, isCardStatement } from "./sources.js";
 
 // ── Match heuristic configuration ────────────────────────────────────
 const DATE_WINDOW_DAYS = 5; // ± days each side of line_date
@@ -55,32 +59,6 @@ function addDays(iso, n) {
   return d.toISOString().slice(0, 10);
 }
 
-function extractLast4(s) {
-  if (!s) return null;
-  // Accept "••XXXX", "•XXXX", "**XXXX", "XX-XXXX", etc.
-  const m = String(s).match(/(?:••?|\*\*|-)\s*(\d{4})\b/);
-  return m ? m[1] : null;
-}
-
-/**
- * Decide whether a statement's source name and a GL row's payment_source
- * are the same account. Order of strictness:
- *   1. Exact (case-insensitive, whitespace-trimmed)
- *   2. Both have a ••NNNN last-4 marker AND the digits match
- * Anything else: no match — the user gets to see the divergence in the
- * diagnostic block on the panel and normalize via the Edit dialog.
- */
-function sourceMatches(stmtSource, glSource) {
-  if (!stmtSource || !glSource) return false;
-  const a = stmtSource.toLowerCase().trim();
-  const b = glSource.toLowerCase().trim();
-  if (a === b) return true;
-  const la = extractLast4(stmtSource);
-  const lb = extractLast4(glSource);
-  if (la && lb && la === lb) return true;
-  return false;
-}
-
 /**
  * Run the greedy auto-match against a statement's unmatched lines.
  * Idempotent — already-matched lines (manual or auto) are left alone.
@@ -100,12 +78,14 @@ export async function autoMatchStatement(statementId) {
       .filter((l) => l.matched_txn_id)
       .map((l) => l.matched_txn_id),
   );
-  // Transfer rows already paired similarly (debit side OR credit side of
-  // a Transfer counts as one usage of that Transfer).
+  // A transfer has two sides: the debit on the paying account's
+  // statement and the credit on the receiving account's statement. Each
+  // side can be matched once, so key usage by transfer id + side.
+  const transferSide = (line) => (Number(line.amount) < 0 ? "from" : "to");
   const transferIdsAlreadyMatched = new Set(
     allLinesGlobal
       .filter((l) => l.matched_transfer_id)
-      .map((l) => l.matched_transfer_id),
+      .map((l) => `${l.matched_transfer_id}:${transferSide(l)}`),
   );
 
   // Each line is matchable by GL only if it's a debit (no income side
@@ -146,12 +126,13 @@ export async function autoMatchStatement(statementId) {
     const lineAmount = Math.abs(Number(line.amount));
     const isDebit = Number(line.amount) < 0;
 
-    // GL match (debits only — no income side yet).
+    // GL match, sign-aware: a charge line matches an expense, a credit
+    // line matches a refund (negative expense) or a deposit (income).
     let bestGl = null;
-    if (isDebit) {
+    {
       for (const g of candidateGl) {
         if (txnIdsAlreadyMatched.has(g.id)) continue;
-        const amountDiff = Math.abs(Number(g.amount) - lineAmount);
+        const amountDiff = Math.abs(expectedLineAmount(g) - Number(line.amount));
         if (amountDiff > AMOUNT_TOLERANCE) continue;
         const daysOff = daysBetween(line.line_date, g.date);
         if (daysOff > DATE_WINDOW_DAYS) continue;
@@ -168,7 +149,7 @@ export async function autoMatchStatement(statementId) {
     // source (money arrived at this account).
     let bestTransfer = null;
     for (const t of allTransfers) {
-      if (transferIdsAlreadyMatched.has(t.id)) continue;
+      if (transferIdsAlreadyMatched.has(`${t.id}:${transferSide(line)}`)) continue;
       const sideMatches = isDebit
         ? sourceMatches(stmt.source, t.from_source)
         : sourceMatches(stmt.source, t.to_source);
@@ -204,7 +185,7 @@ export async function autoMatchStatement(statementId) {
         transfer_id: bestTransfer.transfer.id,
         days_off: bestTransfer.daysOff,
       });
-      transferIdsAlreadyMatched.add(bestTransfer.transfer.id);
+      transferIdsAlreadyMatched.add(`${bestTransfer.transfer.id}:${transferSide(line)}`);
     }
   }
 
@@ -229,8 +210,16 @@ export async function autoMatchStatement(statementId) {
   );
   await refreshStatementStatus(statementId, linesAfter);
 
+  // Card statements: book merchant refunds/credits that nothing matched,
+  // so the ledger nets to the statement (logged + undoable batch).
+  let credits = null;
+  if (isCardStatement(stmt, await getPaymentSources({ activeOnly: false }))) {
+    credits = await bookStatementCredits(statementId);
+  }
+
   const totalNew = newGlMatches.length + newTransferMatches.length;
   return {
+    credits,
     statement_id: statementId,
     matched: totalNew,
     matched_gl: newGlMatches.length,
@@ -258,13 +247,14 @@ export async function autoMatchStatement(statementId) {
  *   imported              — no negatives resolved yet
  */
 async function refreshStatementStatus(statementId, lines) {
-  const negs = lines.filter((l) => Number(l.amount) < 0);
-  const negsResolved = negs.filter(
+  // Every line counts, credits included: an unmatched refund or deposit
+  // means the ledger doesn't net to the statement.
+  const resolved = lines.filter(
     (l) => l.matched_txn_id || l.matched_transfer_id,
   ).length;
   let status = "imported";
-  if (negs.length > 0 && negsResolved === negs.length) status = "reconciled";
-  else if (negsResolved > 0) status = "partially_reconciled";
+  if (lines.length > 0 && resolved === lines.length) status = "reconciled";
+  else if (resolved > 0) status = "partially_reconciled";
   // Only write if changed — keep churn low.
   const stmt = await getStatement(statementId);
   if (stmt && stmt.status !== status) {

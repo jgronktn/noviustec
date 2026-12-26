@@ -57,9 +57,8 @@ function canEdit(ev) {
   if (!openEditDialog) return false;
   // Right-side payment cards always edit the GL row.
   if (ev.kind === "payment") return true;
-  // Right-side transfer cards aren't editable yet (no edit-transfer
-  // dialog), but they ARE clickable in the sense they're informational.
-  if (ev.kind === "transfer") return false;
+  // Right-side transfer cards open a read-only detail view.
+  if (ev.kind === "transfer") return true;
   // Left awaiting cards (any status) → edit AwaitingPayment. Unpaid ones
   // get a 'Record payment →' button inside the edit dialog.
   if (ev.source === "awaiting") return true;
@@ -81,6 +80,11 @@ async function handleCardClick(ev) {
 
   if (ev.kind === "payment") {
     await openEditDialog({ kind: "transaction", id: ev.id });
+    return;
+  }
+
+  if (ev.kind === "transfer") {
+    await openEditDialog({ kind: "transfer", id: ev.id });
     return;
   }
 
@@ -139,6 +143,7 @@ function kindLabel(ev) {
   // credit-card statement's closing balance) get their own label so they
   // don't read as a vendor invoice.
   if (ev && ev.is_transfer_obligation) return "Card balance";
+  if (ev && ev.is_refund) return "Refund";
   const kind = typeof ev === "string" ? ev : ev?.kind;
   if (kind === "invoice") return "Invoice";
   if (kind === "receipt") return "Receipt";
@@ -352,7 +357,7 @@ const monthGroups = computed(() => {
                 { 'vt-card-deposit': ev.entry_type === 'income' },
                 { 'vt-card-statement-right': ev.kind === 'statement' },
               ]"
-              :title="canEdit(ev) ? 'Click to edit' : (ev.description || '')"
+              :title="ev.kind === 'transfer' ? 'Click for details' : canEdit(ev) ? 'Click to edit' : (ev.description || '')"
               @click="handleCardClick(ev)"
             >
               <span class="vt-card-kind">{{ kindLabel(ev) }}</span>

@@ -85,7 +85,12 @@ export async function parseStatement(payload, _options = {}) {
       (s, ln) => s + (Number(ln.amount) || 0),
       0,
     );
-    const expected = parsed.balances.closing - parsed.balances.opening;
+    // Bank account: balance moves WITH the signed lines (deposits +).
+    // Credit card: the balance is what we OWE, so charges (negative lines)
+    // raise it — balance change = −(sum of lines).
+    const isCard = parsed.source?.kind === "credit_card";
+    const balanceChange = parsed.balances.closing - parsed.balances.opening;
+    const expected = isCard ? -balanceChange : balanceChange;
     const diff = Math.abs(lineSum - expected);
     validation = {
       balance_check: diff <= BALANCE_TOLERANCE ? "ok" : "mismatch",

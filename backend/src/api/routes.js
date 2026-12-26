@@ -45,6 +45,9 @@ import {
   resolveStatementPath,
 } from "../storage/documents.js";
 import { renderEmailDocument } from "../storage/email-document.js";
+import { undoBatch, listChangeBatches } from "../ledger/changelog.js";
+import { getTransferDetail } from "../ledger/transfer-detail.js";
+import { isCardStatement as isCardStmt } from "../reconciliation/sources.js";
 import { parseStatement } from "../parser/statement/index.js";
 import {
   getTransaction,
@@ -1141,6 +1144,50 @@ export default async function apiRoutes(fastify, opts) {
   });
 
   // ─────────────────────────────────────────────────────────────────────────
+  // GET /api/transfers/:id/detail — a transfer with what it paid (card
+  // balance / invoice + its statement) and the statement line on each
+  // side. Powers the timeline's transfer detail view.
+  // ─────────────────────────────────────────────────────────────────────────
+  fastify.get("/api/transfers/:id/detail", async (req, reply) => {
+    const detail = await getTransferDetail(req.params.id);
+    if (!detail) return reply.code(404).send({ error: "Transfer not found" });
+    return detail;
+  });
+
+  // ─────────────────────────────────────────────────────────────────────────
+  // GET /api/changes — recent correction batches (ChangeLog sheet).
+  // POST /api/changes/:batch_id/undo — undo one batch (the panel's Undo
+  // button). 409 when a row was edited since or it's already undone.
+  // ─────────────────────────────────────────────────────────────────────────
+  fastify.get(
+    "/api/changes",
+    {
+      schema: {
+        querystring: {
+          type: "object",
+          properties: { limit: { type: "integer", minimum: 1, maximum: 200, default: 30 } },
+        },
+      },
+    },
+    async (req) => {
+      const batches = await listChangeBatches({ limit: req.query.limit });
+      return { count: batches.length, batches };
+    },
+  );
+
+  fastify.post("/api/changes/:batch_id/undo", async (req, reply) => {
+    try {
+      const result = await undoBatch(req.params.batch_id, { actor: "user" });
+      req.log.info({ batch_id: req.params.batch_id, undo_batch: result.batch_id }, "change batch undone");
+      const [batch] = await listChangeBatches({ batchId: req.params.batch_id, limit: 1 });
+      return { undone: req.params.batch_id, undo_batch_id: result.batch_id, batch };
+    } catch (err) {
+      req.log.warn({ err: err.message, batch_id: req.params.batch_id }, "undo refused");
+      return reply.code(409).send({ error: err.message });
+    }
+  });
+
+  // ─────────────────────────────────────────────────────────────────────────
   // PATCH /api/awaiting/:id — edit an AwaitingPayment row from the timeline.
   // Does NOT touch status / paid_at / paid_txn_id (use Record-payment).
   // ─────────────────────────────────────────────────────────────────────────
@@ -2107,6 +2154,19 @@ export default async function apiRoutes(fastify, opts) {
         }
       }
 
+      // Reconcile right away (matches existing entries; on card statements
+      // also books unmatched merchant refunds). Skipped when the parsed
+      // lines don't add up to the statement totals — a misread statement
+      // must not book anything.
+      let reconciliation = null;
+      if (parseResult.validation?.balance_check !== "mismatch") {
+        try {
+          reconciliation = await autoMatchStatement(stmtId.id);
+        } catch (err) {
+          req.log.error({ err: err.message, statement_id: stmtId.id }, "auto-reconcile after import failed");
+        }
+      }
+
       req.log.info(
         {
           statement_id: stmtId.id,
@@ -2132,6 +2192,12 @@ export default async function apiRoutes(fastify, opts) {
         document_path: archive?.document_path ?? null,
         awaiting_transfer_id: awaitingTransferId,
         superseded_awaiting_ids: supersededAwaitingIds,
+        reconciliation: reconciliation && {
+          matched: reconciliation.matched,
+          refunds_booked: reconciliation.credits?.booked ?? [],
+          credits_skipped: reconciliation.credits?.skipped ?? [],
+          change_batch_id: reconciliation.credits?.batch_id ?? null,
+        },
         status:
           parseResult.validation?.balance_check === "mismatch"
             ? "needs_attention"
@@ -2299,11 +2365,22 @@ export default async function apiRoutes(fastify, opts) {
           req.body.payment_source,
         );
 
-        // Statement debits are stored as negative amounts (charges); the
-        // GL row's amount is always the absolute value of the charge.
-        const amount = Math.abs(Number(line.amount));
+        // Debit line (negative) → a charge: positive expense. Credit line
+        // (positive) → on a card statement a refund (negative expense, nets
+        // against its category); on a bank statement a deposit (income).
+        const isCredit = Number(line.amount) > 0;
+        const isCardStatement = isCardStmt(
+          stmt,
+          await getPaymentSources({ activeOnly: false }),
+        );
+        const entryType = isCredit && !isCardStatement ? "income" : "expense";
+        const amount =
+          isCredit && isCardStatement
+            ? -Math.abs(Number(line.amount))
+            : Math.abs(Number(line.amount));
 
         const { id: txnId } = await addTransaction({
+          entry_type: entryType,
           date: req.body.date,
           vendor: req.body.vendor,
           description: req.body.description || line.description || "",
@@ -2312,7 +2389,8 @@ export default async function apiRoutes(fastify, opts) {
           amount,
           currency: stmt?.currency ?? "USD",
           reference_number: stmt?.id ?? null,
-          reference_kind: req.body.reference_kind || "statement",
+          reference_kind:
+            isCredit && isCardStatement ? "refund" : req.body.reference_kind || "statement",
           notes: req.body.notes ?? "",
           source_file: stmt?.source_file ?? null,
           created_by: "user",

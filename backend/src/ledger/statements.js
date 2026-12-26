@@ -42,6 +42,7 @@ export async function addStatement({ statement, lines = [] }) {
       id,
       status: statement.status ?? "imported",
       source: statement.source,
+      source_kind: statement.source_kind ?? null,
       period_start: toDate(statement.period_start),
       period_end: toDate(statement.period_end),
       statement_date: toDate(statement.statement_date),

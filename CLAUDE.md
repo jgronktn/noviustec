@@ -120,9 +120,18 @@ These are settled. Don't relitigate without strong reason; see
   Customers can graduate to QuickBooks/Xero when they outgrow us.
 - **Canvas-driven UI, not chat-first.** Chat is a thin rail; the canvas is
   the primary surface. Claude orchestrates panels via canvas tools.
-- **Propose-then-approve for writes.** Any mutation requires explicit user
-  approval. Reads can be speculative. Never let the agent write to books
-  directly.
+- **New entries: propose-then-approve. Corrections: direct, logged, undoable.**
+  Booking new money into the books (receipts, invoices, manual payments)
+  still requires the user's Approve click — except merchant refunds/credits
+  read off a card statement, which reconciliation books automatically as
+  negative expense rows (`backend/src/reconciliation/credits.js`; logged
+  and undoable like corrections). Since 2026-12 the agent may
+  *correct* existing records directly (edit/delete/merge GL entries, fix
+  invoices, inbox items and archived documents), but only through
+  `backend/src/ledger/corrections.js`: every correction is one atomic
+  batch logged in the `ChangeLog` sheet and undoable, cross-sheet links
+  are kept consistent, and archived files are only moved, never deleted
+  or overwritten. See `docs/decisions.md`.
 - **Curated tool surface, not raw SQL/API access.** Claude gets domain-
   meaningful tools (`qbo_get_pnl`, `add_transaction`) rather than generic
   query primitives. Prevents hallucinated field names and uncontrolled cost.
@@ -149,7 +158,7 @@ When writing code in this repo:
 - Tool handlers for the agent live under `backend/src/agent/handlers/`
   (when the agent loop exists)
 - Tool definitions (JSON schemas) live in `backend/src/agent/tools.js`
-- Never let an LLM-driven write tool execute without an approval gate
+- Never let an LLM-driven tool that creates new books entries execute without an approval gate; agent corrections to existing records must go through `runChangeBatch` (ChangeLog + undo), never direct sheet writes
 - Path validation: use a `resolveSafe()` helper for any user-supplied path
 - Always handle Postmark webhook errors with `return reply.code(200).send(...)`
   — non-200 responses cause Postmark to retry, which we don't want for parse

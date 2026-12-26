@@ -13,6 +13,7 @@ import VendorTimelinePanel from "./panels/VendorTimelinePanel.vue";
 import StatementsListPanel from "./panels/StatementsListPanel.vue";
 import ReconciliationPanel from "./panels/ReconciliationPanel.vue";
 import TransactionDraftPanel from "./panels/TransactionDraftPanel.vue";
+import ChangeLogPanel from "./panels/ChangeLogPanel.vue";
 
 const props = defineProps({
   token: { type: String, required: true },
@@ -52,6 +53,7 @@ const KIND_TO_COMPONENT = {
   statements_list: StatementsListPanel,
   reconciliation: ReconciliationPanel,
   transaction_draft: TransactionDraftPanel,
+  change_log: ChangeLogPanel,
 };
 
 function componentFor(kind) {

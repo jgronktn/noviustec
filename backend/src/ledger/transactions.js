@@ -48,6 +48,7 @@ export async function addTransaction(params) {
     // "expense" (money out) or "income" (deposit). Null on legacy
     // rows is treated as "expense" by every reader.
     entry_type: params.entry_type === "income" ? "income" : "expense",
+    refund_of_txn_id: params.refund_of_txn_id ?? null,
   };
   await withWorkbookWrite(async (wb) => {
     const sheet = wb.getWorksheet(SHEETS.GL);
@@ -61,7 +62,7 @@ export async function getTransaction(id) {
   return all.find((t) => t.id === id) ?? null;
 }
 
-const TXN_PATCHABLE_FIELDS = new Set([
+export const TXN_PATCHABLE_FIELDS = new Set([
   "vendor",
   "date",
   "amount",

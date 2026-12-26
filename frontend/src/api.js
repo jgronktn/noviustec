@@ -131,6 +131,14 @@ export const linkExistingTxnToAwaiting = (token, awaitingId, txnId) =>
 export const createTransaction = (token, body) =>
   request(token, "POST", "/api/transactions", body);
 
+/** Recent correction batches from the ChangeLog sheet. */
+export const listChanges = (token, limit = 30) =>
+  request(token, "GET", `/api/changes?limit=${encodeURIComponent(limit)}`);
+
+/** Undo one correction batch. 409 if a row was edited since. */
+export const undoChange = (token, batchId) =>
+  request(token, "POST", `/api/changes/${encodeURIComponent(batchId)}/undo`);
+
 /** Edit an AwaitingPayment row (status / paid_txn_id are not patchable here — use Record-payment). */
 export const updateAwaiting = (token, id, body) =>
   request(token, "PATCH", `/api/awaiting/${encodeURIComponent(id)}`, body);
@@ -239,6 +247,15 @@ export async function healthCheck() {
 export async function openPendingDocument(token, pendingId) {
   return openDocumentBlob(token, `/api/documents/pending/${encodeURIComponent(pendingId)}`);
 }
+
+/** Open an archived bank/card statement PDF in a new tab. */
+export async function openStatementDocument(token, statementId) {
+  return openDocumentBlob(token, `/api/documents/statement/${encodeURIComponent(statementId)}`);
+}
+
+/** Transfer + what it paid + its statement line on each side. */
+export const fetchTransferDetail = (token, transferId) =>
+  request(token, "GET", `/api/transfers/${encodeURIComponent(transferId)}/detail`);
 
 /** Same for an approved GL transaction's archived document. */
 export async function openTransactionDocument(token, txnId) {
