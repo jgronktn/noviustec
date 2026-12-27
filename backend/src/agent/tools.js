@@ -93,7 +93,7 @@ export const TOOL_DEFINITIONS = [
   {
     name: "get_categories",
     description:
-      "List the active chart of accounts (expense categories). Use when the user asks what categories exist or you need to validate a category name.",
+      "List the active chart of accounts (expense and income categories). Use when the user asks what categories exist or you need to validate a category name.",
     input_schema: { type: "object", properties: {} },
   },
   {
@@ -762,6 +762,12 @@ export const TOOL_DEFINITIONS = [
       type: "object",
       properties: { limit: { type: "number", description: "Max batches (default 15)." } },
     },
+  },
+  {
+    name: "show_chart_of_accounts",
+    description:
+      "Open the chart-of-accounts editor on the canvas, where the user can add, rename, archive or delete categories (renames update ledger entries; every change is undoable). Use for 'edit/manage categories', 'add a category', 'chart of accounts'. You don't change categories yourself — the user does it in this panel.",
+    input_schema: { type: "object", properties: {} },
   },
   {
     name: "show_kpi_summary",

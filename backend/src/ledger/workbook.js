@@ -6,6 +6,7 @@ import ExcelJS from "exceljs";
 import { existsSync } from "node:fs";
 import { promises as fs } from "node:fs";
 import * as path from "node:path";
+import { randomUUID } from "node:crypto";
 import { SHEETS, COLUMNS, DEFAULT_CATEGORIES, DEFAULT_PAYMENT_SOURCES } from "./schema.js";
 
 // Resolve the ledger path from env at module load. Default: backend/companies/default/ledger.xlsx
@@ -60,6 +61,7 @@ async function loadOrCreate() {
         sheet.columns = COLUMNS[sheetName];
       }
     }
+    if (backfillCategoryIds(wb)) migrated = true;
     if (migrated) await wb.xlsx.writeFile(LEDGER_PATH);
     return { workbook: wb, created: false };
   }
@@ -77,13 +79,35 @@ async function loadOrCreate() {
 
   // Seed defaults
   const cats = wb.getWorksheet(SHEETS.CATEGORIES);
-  for (const c of DEFAULT_CATEGORIES) cats.addRow(c);
+  for (const c of DEFAULT_CATEGORIES) cats.addRow({ ...c, id: newCategoryId() });
 
   const sources = wb.getWorksheet(SHEETS.SOURCES);
   for (const s of DEFAULT_PAYMENT_SOURCES) sources.addRow(s);
 
   await wb.xlsx.writeFile(LEDGER_PATH);
   return { workbook: wb, created: true };
+}
+
+export function newCategoryId() {
+  return "cat_" + randomUUID().replace(/-/g, "").slice(0, 8);
+}
+
+// Categories gained an ID column (2026-12). Give every existing row one
+// so category edits can be logged/undone by id. Returns true if changed.
+function backfillCategoryIds(wb) {
+  const sheet = wb.getWorksheet(SHEETS.CATEGORIES);
+  if (!sheet) return false;
+  let changed = false;
+  sheet.eachRow({ includeEmpty: false }, (row, rowNumber) => {
+    if (rowNumber === 1) return;
+    if (!row.getCell("name").value) return;
+    if (!row.getCell("id").value) {
+      row.getCell("id").value = newCategoryId();
+      row.commit();
+      changed = true;
+    }
+  });
+  return changed;
 }
 
 function styleHeader(sheet) {

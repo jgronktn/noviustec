@@ -10,6 +10,12 @@ import * as path from "node:path";
 
 import {
   getCategories,
+  listCategoriesWithUsage,
+  createCategory,
+  updateCategory,
+  deleteCategory,
+  CategoryError,
+  CATEGORY_TYPES,
   getPaymentSources,
   ensurePaymentSource,
   listPending,
@@ -379,6 +385,102 @@ export default async function apiRoutes(fastify, opts) {
     async (req) => {
       const categories = await getCategories({ activeOnly: !req.query.include_archived });
       return { count: categories.length, categories };
+    },
+  );
+
+  // ─────────────────────────────────────────────────────────────────────────
+  // Chart of accounts management. Every edit is one logged, undoable
+  // ChangeLog batch (actor "user"); renames cascade to GL rows and inbox
+  // suggestions; deleting an in-use category requires reassign_to.
+  // ─────────────────────────────────────────────────────────────────────────
+  const sendCategoryError = (req, reply, err, msg) => {
+    if (err instanceof CategoryError) {
+      return reply.code(err.status).send({ error: err.message, ...(err.details ?? {}) });
+    }
+    req.log.error({ err: err.message }, msg);
+    return reply.code(500).send({ error: err.message });
+  };
+  const categoryBody = {
+    name: { type: "string", minLength: 1, maxLength: 80 },
+    type: { type: "string", enum: CATEGORY_TYPES },
+    description: { type: "string", maxLength: 500 },
+    account_code: { type: "string", maxLength: 20 },
+  };
+  const stripChanges = ({ changes, ...rest }) => ({ ...rest, change_count: changes?.length ?? 0 });
+
+  fastify.get("/api/categories/manage", async () => listCategoriesWithUsage());
+
+  fastify.post(
+    "/api/categories",
+    {
+      schema: {
+        body: {
+          type: "object",
+          required: ["name"],
+          additionalProperties: false,
+          properties: categoryBody,
+        },
+      },
+    },
+    async (req, reply) => {
+      try {
+        const result = await createCategory(req.body);
+        req.log.info({ category_id: result.id, batch_id: result.batch_id }, "category created");
+        return stripChanges(result);
+      } catch (err) {
+        return sendCategoryError(req, reply, err, "create category failed");
+      }
+    },
+  );
+
+  fastify.patch(
+    "/api/categories/:id",
+    {
+      schema: {
+        body: {
+          type: "object",
+          minProperties: 1,
+          additionalProperties: false,
+          properties: { ...categoryBody, active: { type: "boolean" } },
+        },
+      },
+    },
+    async (req, reply) => {
+      try {
+        const result = await updateCategory(req.params.id, req.body);
+        req.log.info(
+          { category_id: req.params.id, batch_id: result.batch_id, gl_updated: result.gl_updated },
+          "category updated",
+        );
+        return stripChanges(result);
+      } catch (err) {
+        return sendCategoryError(req, reply, err, "update category failed");
+      }
+    },
+  );
+
+  fastify.delete(
+    "/api/categories/:id",
+    {
+      schema: {
+        querystring: {
+          type: "object",
+          additionalProperties: false,
+          properties: { reassign_to: { type: "string", minLength: 1 } },
+        },
+      },
+    },
+    async (req, reply) => {
+      try {
+        const result = await deleteCategory(req.params.id, { reassign_to: req.query.reassign_to ?? null });
+        req.log.info(
+          { category_id: req.params.id, batch_id: result.batch_id, gl_moved: result.gl_moved },
+          "category deleted",
+        );
+        return stripChanges(result);
+      } catch (err) {
+        return sendCategoryError(req, reply, err, "delete category failed");
+      }
     },
   );
 

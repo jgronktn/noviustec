@@ -196,3 +196,21 @@ ledger that nets to the statement without hand-entering every refund.
 Would reconsider when: refunds arrive for charges older than 90 days often
 enough to need a manual-link UI, or partial refunds need a split link to
 the specific charge.
+
+## 2026-12-27 — Chart of accounts editable in the app
+
+The Categories sheet used to be "edit the Excel file directly". It is now
+managed from a Chart of accounts panel (top-bar button, or ask the agent).
+
+- Categories gained an `ID` column (appended last; backfilled on load) so
+  edits can go through `runChangeBatch` like other corrections: each add /
+  edit / archive / delete is one ChangeLog batch, undoable.
+- GL rows reference categories by name, so a rename updates every GL row
+  and PendingInbox suggestion using the old name in the same batch.
+- Deleting a category that ledger entries use requires picking another
+  category to move them to. Archiving hides it from pickers but leaves
+  existing entries alone.
+- "Other / Uncategorized" is protected (the refund auto-booking falls back
+  to it by name).
+- Types are `expense` and `income`. The agent can open the panel but does
+  not edit categories itself.

@@ -215,6 +215,10 @@ function fmtAmount(n, currency = "USD") {
             <span>Category</span>
             <select v-model="form.category" required>
               <option value="" disabled>Pick one</option>
+              <option
+                v-if="form.category && !categories.some((c) => c.name === form.category)"
+                :value="form.category"
+              >{{ form.category }} (archived)</option>
               <option v-for="c in categories" :key="c.name" :value="c.name">
                 {{ c.name }}
               </option>

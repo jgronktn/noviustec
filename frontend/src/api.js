@@ -49,6 +49,26 @@ export const reparsePending = (token, id) =>
 export const getCategories = (token) =>
   request(token, "GET", "/api/categories");
 
+/** Chart of accounts with usage counts (active + archived) and orphan names. */
+export const listCategoriesForManage = (token) =>
+  request(token, "GET", "/api/categories/manage");
+
+/** Add a category: { name, type: "expense"|"income", account_code?, description? }. */
+export const createCategory = (token, body) => request(token, "POST", "/api/categories", body);
+
+/** Edit a category (rename cascades to ledger entries). Also { active: false } to archive. */
+export const updateCategory = (token, id, body) =>
+  request(token, "PATCH", `/api/categories/${encodeURIComponent(id)}`, body);
+
+/** Delete a category; reassignTo (category id) is required when entries use it. */
+export const deleteCategory = (token, id, reassignTo) =>
+  request(
+    token,
+    "DELETE",
+    `/api/categories/${encodeURIComponent(id)}` +
+      (reassignTo ? `?reassign_to=${encodeURIComponent(reassignTo)}` : ""),
+  );
+
 export const getPaymentSources = (token) =>
   request(token, "GET", "/api/sources");
 

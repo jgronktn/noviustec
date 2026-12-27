@@ -179,6 +179,21 @@ async function openReconciliation(statementId) {
 }
 provide("openReconciliation", openReconciliation);
 
+// ── Chart of accounts ─────────────────────────────────────────────────
+// Top-bar button. One panel at a time: re-opening moves it to the top.
+async function openChartOfAccounts() {
+  agentPanels.value = agentPanels.value.filter((p) => p.kind !== "chart_of_accounts");
+  onAgentPanel({
+    id: `coa-${Date.now()}`,
+    kind: "chart_of_accounts",
+    title: "Chart of accounts",
+    props: {},
+    createdAt: Date.now(),
+  });
+  await nextTick();
+  dashboardEl.value?.scrollTo?.({ top: 0, behavior: "smooth" });
+}
+
 // ── Ledger-change refresh ─────────────────────────────────────────────
 // Anywhere the user mutates the books (approving a pending entry, paying
 // an awaiting invoice, etc.) calls signalLedgerChange() via inject. The
@@ -284,6 +299,7 @@ watch(token, (next, prev) => {
           <span class="env" :title="`Built ${BUILD_TIME}`">{{ BUILD_SHA }}</span>
         </div>
         <div class="actions">
+          <button @click="openChartOfAccounts" class="ghost" title="Add, edit or delete categories">Chart of accounts</button>
           <button @click="logout" class="ghost">Sign out</button>
         </div>
       </header>

@@ -36,6 +36,9 @@ export const COLUMNS = {
     { header: "Description", key: "description", width: 50 },
     { header: "Account_Code", key: "account_code", width: 14 },
     { header: "Active", key: "active", width: 8 },
+    // Stable key so category edits can go through the ChangeLog (names
+    // change on rename). Backfilled for existing rows on load.
+    { header: "ID", key: "id", width: 16 },
   ],
   [SHEETS.SOURCES]: [
     { header: "Name", key: "name", width: 32 },

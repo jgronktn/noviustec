@@ -11,6 +11,7 @@ import {
   listTransactions,
   listAwaiting,
   getCategories,
+  listCategoriesWithUsage,
   getPaymentSources,
   listDocuments,
   listStatements,
@@ -837,6 +838,16 @@ export async function runTool(name, input) {
     }
     case "get_pnl": {
       return computePnl({ from: args.from, to: args.to });
+    }
+    case "show_chart_of_accounts": {
+      const { categories } = await listCategoriesWithUsage();
+      return {
+        __panel: { kind: "chart_of_accounts", title: "Chart of accounts", props: {} },
+        count: categories.length,
+        categories: categories.map((c) => ({
+          name: c.name, type: c.type, active: c.active, entries: c.gl_count,
+        })),
+      };
     }
     case "get_categories": {
       const categories = await getCategories({ activeOnly: true });
